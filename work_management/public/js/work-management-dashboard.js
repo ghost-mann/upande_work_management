@@ -1965,7 +1965,7 @@
 
   // ===== PEOPLE (2026-11-19): who is on which activity, who is free, every live
   // activity with its crew, and the month's attendance beside the work recorded =====
-  var PP={tab:"on", tw:true, data:null, month:null, q:""};
+  var PP={tab:"on", tw:true, data:null, month:null, q:"", show:""};
   function ppStyle(){
     if(el("pp-style")) return;
     var st=document.createElement("style"); st.id="pp-style";
@@ -1992,6 +1992,8 @@
       "#wm-pp .m-L{background:#dbeafe;color:#1e40af}#wm-pp .m-O{background:#f1f5f9;color:#94a3b8}#wm-pp .m-Q{background:#fef3c7;color:#92400e}"+
       "#wm-pp .m-w{font-weight:800;text-decoration:underline}#wm-pp .m-flag{outline:2px solid #dc2626;outline-offset:-2px}"+
       "#wm-pp .m-conf{outline:2px dashed #7c3aed;outline-offset:-2px}"+
+      "#wm-pp .m-idle{outline:2px solid #d97706;outline-offset:-2px}"+
+      "#wm-pp .pp-kpi[data-show]{cursor:pointer}#wm-pp .pp-kpi.on{border-color:#1e3a8a;box-shadow:0 0 0 1px #1e3a8a inset}"+
       "#wm-pp .pp-leg{display:flex;gap:10px;flex-wrap:wrap;font-size:10.5px;color:var(--mute);margin:6px 0 10px}"+
       "#wm-pp .pp-leg i{font-style:normal;display:inline-block;min-width:20px;text-align:center;border-radius:4px;margin-right:3px;font-weight:700}";
     document.head.appendChild(st);
@@ -2016,6 +2018,11 @@
         '<div class="pp-mw" style="display:none"><div class="tl-lab">Month</div><input type="month" id="pp-month" class="tl-in" value="'+ppToday().slice(0,7)+'"></div>'+
         '<div class="pp-mw" style="display:none"><div class="tl-lab">From</div><input type="date" id="pp-from" class="tl-in" value="'+ppMonthRange(ppToday().slice(0,7))[0]+'"></div>'+
         '<div class="pp-mw" style="display:none"><div class="tl-lab">To</div><input type="date" id="pp-to" class="tl-in" value="'+ppMonthRange(ppToday().slice(0,7))[1]+'"></div>'+
+        '<div class="pp-mw" style="display:none"><div class="tl-lab">Show</div><select id="pp-show" class="tl-in">'+
+          '<option value="">Everyone</option>'+
+          '<option value="idle">Present, no work assigned</option>'+
+          '<option value="flag">Work, no presence</option>'+
+        '</select></div>'+
         '<label style="font-size:12px;margin-bottom:6px"><input type="checkbox" id="pp-tw" checked> task workers only</label>'+
         '<input type="text" id="pp-q" class="tl-in" placeholder="Search name, ID, activity…" style="flex:1;min-width:160px">'+
         '<button type="button" class="refresh" id="pp-csv" style="display:none">Download CSV</button>'+
@@ -2050,6 +2057,7 @@
     };
     el("pp-tw").onchange=function(){ PP.tw=el("pp-tw").checked; if(PP.tab==="month") ppLoadMonth(); else ppPaint(); };
     el("pp-q").oninput=function(){ PP.q=(el("pp-q").value||"").toLowerCase().trim(); if(PP.tab==="month") ppPaintMonth(); else ppPaint(); };
+    el("pp-show").onchange=function(){ PP.show=el("pp-show").value; ppPaintMonth(); };
     el("pp-csv").onclick=ppCsv;
     ppLoad();
   }
@@ -2144,9 +2152,20 @@
     }).catch(function(e){ b.innerHTML='<div class="err">Could not load: '+esc(e&&e.message||e)+'</div>'; });
   }
   var PP_CODE={P:"P",HD:"½",A:"A",L:"L",O:"·","?":"?","":""};
+  // rows the sheet and the CSV show: search plus the Show filter
+  // (idle = a day present with no work recorded; flag = work with no presence)
+  function ppMonthRows(){
+    var d=PP.month; if(!d) return [];
+    return (d.rows||[]).filter(function(r){
+      if(PP.q && (r.name+" "+r.emp+" "+(r.designation||"")).toLowerCase().indexOf(PP.q)<0) return false;
+      if(PP.show==="idle") return r.tot.present_no_work>0;
+      if(PP.show==="flag") return r.tot.worked_no_presence>0;
+      return true;
+    });
+  }
   function ppPaintMonth(){
     var b=el("pp-body"), d=PP.month; if(!b||!d) return;
-    var rows=(d.rows||[]).filter(function(r){ return !PP.q || (r.name+" "+r.emp+" "+(r.designation||"")).toLowerCase().indexOf(PP.q)>=0; });
+    var rows=ppMonthRows();
     var T={present:0,absent:0,worked:0,pay:0,pend:0,flag:0,idle:0};
     rows.forEach(function(r){ T.present+=r.tot.present; T.absent+=r.tot.absent; T.worked+=r.tot.worked; T.pay+=r.tot.pay; T.pend+=(r.tot.pending||0); T.flag+=r.tot.worked_no_presence; T.idle+=r.tot.present_no_work; });
     var h='<div class="pp-kpis">'+
@@ -2156,11 +2175,11 @@
       '<div class="pp-kpi"><b>'+fmt(T.worked)+'</b><span>days with work</span></div>'+
       '<div class="pp-kpi" title="confirmed pay to task workers \u2014 what payroll pays for these dates"><b>'+money(T.pay)+'</b><span>to payroll KES</span></div>'+
       (T.pend>0?'<div class="pp-kpi" title="work recorded but not yet through approval: not in payroll until confirmed"><b style="color:var(--mute)">'+money(T.pend)+'</b><span>in approval KES</span></div>':'')+
-      '<div class="pp-kpi" title="work recorded on a day with no scan, no Present attendance, or marked Absent/leave — and not confirmed by hand"><b style="color:#991b1b">'+fmt(T.flag)+'</b><span>work, no presence</span></div>'+
-      '<div class="pp-kpi" title="present but no work recorded that day"><b style="color:#92400e">'+fmt(T.idle)+'</b><span>present, no work</span></div>'+
+      '<div class="pp-kpi'+(PP.show==="flag"?' on':'')+'" data-show="flag" title="work recorded on a day with no scan, no Present attendance, or marked Absent/leave — and not confirmed by hand. Click to list only them."><b style="color:#991b1b">'+fmt(T.flag)+'</b><span>work, no presence</span></div>'+
+      '<div class="pp-kpi'+(PP.show==="idle"?' on':'')+'" data-show="idle" title="present but no work recorded that day. Click to list only them."><b style="color:#92400e">'+fmt(T.idle)+'</b><span>present, no work</span></div>'+
       '</div>'+
       '<div class="pp-leg"><span><i class="m-P">P</i>scan / present</span><span><i class="m-HD">½</i>half day</span><span><i class="m-A">A</i>absent</span><span><i class="m-L">L</i>leave</span><span><i class="m-O">·</i>off day</span><span><i class="m-Q">?</i>no record</span>'+
-      '<span><i class="m-w" style="background:#f1f5f9">P</i>underlined = work recorded</span><span><i class="m-flag">A</i>red box = work with no presence</span><span><i class="m-conf">?</i>dashed = confirmed present by hand</span></div>'+
+      '<span><i class="m-w" style="background:#f1f5f9">P</i>underlined = work recorded</span><span><i class="m-flag">A</i>red box = work with no presence</span><span><i class="m-conf">?</i>dashed = confirmed present by hand</span>'+(PP.show==="idle"?'<span><i class="m-P m-idle">P</i>orange box = present, no work</span>':'')+'</div>'+
       '<div class="pp-scroll"><table class="pp-m"><thead><tr><th class="nm">Worker</th>'+
       d.days.map(function(x,i){ var dt=new Date(x+"T00:00:00"), mo=(i===0||x.slice(8)==="01")&&d.days[0].slice(0,7)!==d.days[d.days.length-1].slice(0,7);
         return '<th title="'+esc(x)+'"'+(mo&&i?' style="border-left:2px solid var(--line)"':'')+'>'+(mo?'<div style="font-size:8px">'+"JanFebMarAprMayJunJulAugSepOctNovDec".substr((dt.getMonth())*3,3)+'</div>':'')+x.slice(8)+'<div style="font-size:8px">'+"SMTWTFS".charAt(dt.getDay())+'</div></th>'; }).join("")+
@@ -2171,27 +2190,31 @@
             var code=c.c||"", cls="m-"+(code==="?"?"Q":code);
             if(c.work!=null) cls+=" m-w";
             if(c.flag) cls+=" m-flag"; else if(c.conf) cls+=" m-conf";
+            else if(PP.show==="idle" && c.work==null && (code==="P"||code==="HD")) cls+=" m-idle";
             var tip=d.days[i]+": "+({P:"present",HD:"half day",A:"absent",L:"leave",O:"off day","?":"no scan or attendance","":"—"}[code]||code)+
               (c["in"]?" · in "+c["in"]:"")+(c.out?" out "+c.out:"")+(c.leave?" · "+c.leave:"")+
               (c.work!=null?" · work: "+(c.tasks||"")+" KES "+fmt(c.work)+(c.pending?" (in approval)":""):"")+(c.conf?" · confirmed present by "+c.conf:"");
             return '<td class="'+cls+'" title="'+esc(tip)+'">'+PP_CODE[code]+'</td>';
           }).join("")+
           '<td>'+r.tot.present+'</td><td>'+r.tot.absent+'</td><td>'+r.tot.leave+'</td><td>'+r.tot.unknown+'</td><td>'+r.tot.worked+'</td><td>'+fmt(r.tot.pay)+'</td>'+
-          '<td style="'+(r.tot.worked_no_presence?'color:#991b1b;font-weight:700':'')+'">'+r.tot.worked_no_presence+'</td><td>'+r.tot.present_no_work+'</td></tr>';
-      }).join("")+'</tbody></table></div>';
+          '<td style="'+(r.tot.worked_no_presence?'color:#991b1b;font-weight:700':'')+'">'+r.tot.worked_no_presence+'</td><td style="'+(PP.show==="idle"&&r.tot.present_no_work?'color:#92400e;font-weight:700':'')+'">'+r.tot.present_no_work+'</td></tr>';
+      }).join("")+(rows.length?'':'<tr><td class="nm empty" colspan="'+(d.days.length+9)+'">Nobody matches.</td></tr>')+'</tbody></table></div>';
     b.innerHTML=h;
+    b.querySelectorAll(".pp-kpi[data-show]").forEach(function(k){
+      k.onclick=function(){ var v=k.getAttribute("data-show"); PP.show=(PP.show===v?"":v); el("pp-show").value=PP.show; ppPaintMonth(); };
+    });
   }
   function ppCsv(){
     var d=PP.month; if(!d){ toast("Load the sheet first"); return; }
     var lines=[["Employee","Name","Farm","Designation"].concat(d.days).concat(["Present","Absent","Leave","No record","Work days","Pay KES","In approval KES","Work no presence","Present no work"])];
-    (d.rows||[]).forEach(function(r){
+    ppMonthRows().forEach(function(r){
       lines.push([r.emp,r.name,r.farm,r.designation||""].concat(r.cells.map(function(c){ return (c.c||"")+(c.work!=null?"+W":"")+(c.flag?"!":""); }))
         .concat([r.tot.present,r.tot.absent,r.tot.leave,r.tot.unknown,r.tot.worked,r.tot.pay,r.tot.pending||0,r.tot.worked_no_presence,r.tot.present_no_work]));
     });
     var csv=lines.map(function(l){ return l.map(function(v){ v=String(v==null?"":v); return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }).join(","); }).join("\n");
     var a=document.createElement("a");
     a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));
-    a.download="task-worker-attendance-"+(d.from_date?d.from_date+"_to_"+d.to_date:d.month)+(el("pp-farm").value?"-"+el("pp-farm").value:"")+".csv";
+    a.download="task-worker-attendance-"+(d.from_date?d.from_date+"_to_"+d.to_date:d.month)+(el("pp-farm").value?"-"+el("pp-farm").value:"")+(PP.show==="idle"?"-present-no-work":PP.show==="flag"?"-work-no-presence":"")+".csv";
     document.body.appendChild(a); a.click(); a.remove();
   }
   function render(D){
