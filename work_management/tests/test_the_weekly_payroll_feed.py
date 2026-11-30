@@ -373,8 +373,9 @@ class TestNothingIsWrittenUntilSomebodyHasSeenIt(unittest.TestCase):
 	def test_the_screen_renders_that_table_before_offering_the_button(self):
 		at = self.js.index("function renderFeed(")
 		block = self.js[at:self.js.index("function wireFeed(")]
-		# the last column is "Weekly total" or "Monthly total" by pay frequency
-		for header in ("Worker", "Actuals", "Off day", "Bonus", "'Weekly'", "' total"):
+		# the last column is "Total basic" (actuals + bonus), the figure written
+		# to custom_basic_pay, whatever the pay frequency
+		for header in ("Worker", "Actuals", "Days worked", "Off day", "Bonus", "Total basic"):
 			with self.subTest(header=header):
 				self.assertIn(header, block)
 
@@ -385,7 +386,7 @@ class TestNothingIsWrittenUntilSomebodyHasSeenIt(unittest.TestCase):
 		"""A greyed button with no explanation is the thing that costs an
 		afternoon -- kaitet-group lost one to exactly that."""
 		at = self.js.index("function renderFeed(")
-		block = self.js[at:at + 4000]
+		block = self.js[at:self.js.index("function wireFeed(", at)]
 		self.assertIn("disabled title=", block)
 		# the reason comes from the server as a sentence now, rather than the
 		# screen assembling one out of config_missing

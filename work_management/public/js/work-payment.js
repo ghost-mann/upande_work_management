@@ -785,10 +785,29 @@
     });
   }
 
+  // THE BONUS CELL. "Attended x / y" used to sit beside it and was read as the
+  // pay month's attendance when it counted the bonus weeks' (which start before
+  // the month does). The weeks earned and the reason a week was lost now live
+  // here, the reason as a detail line and in full on hover.
+  function bonusWeeksText(r){
+    var wk=(r.bonus_weeks||[]).filter(function(w){ return w.note!=="week has not closed yet"; });
+    if(!wk.length) return "";
+    var got=wk.filter(function(w){ return w.amount>0; }).length;
+    return got+" of "+wk.length+" week"+(wk.length===1?"":"s");
+  }
+  function bonusDetail(r){
+    return (r.bonus_weeks||[]).map(function(w){
+      return w.week_from+" \u2192 "+w.week_to+": "+(w.amount>0?"earned "+money(w.amount):(w.note||"no bonus"));
+    }).join("\n");
+  }
   function feedReason(r){
-    if(r.skipped) return '<span class="tag">'+esc(r.skipped)+'</span>';
-    if(r.bonus>0) return '<b style="color:var(--good)">yes</b> · '+money(r.bonus);
-    return 'no · '+esc(r.bonus_reason||"");
+    if(r.spoken_for) return '<span class="hint">—</span>';
+    var weeks=bonusWeeksText(r), tip=bonusDetail(r)||r.bonus_reason||"";
+    var h='<span title="'+esc(tip)+'">'+(r.bonus>0
+      ? '<b style="color:var(--good)">'+money(r.bonus)+'</b>'
+      : '<b>'+money(0)+'</b>')+(weeks?' <span class="hint">· '+esc(weeks)+'</span>':'')+'</span>';
+    if(r.bonus_reason) h+='<div class="hint" title="'+esc(tip)+'">'+esc(r.bonus_reason)+'</div>';
+    return h;
   }
 
   function renderFeed(){
@@ -806,6 +825,11 @@
       '<span class="hint">'+esc(d.week_from||"")+' → '+esc(d.week_to||"")+' · paid '+esc(d.pay_date||"")+
         (d.complete?' · <b>Completed '+esc(w)+'</b>':' · <b style="color:var(--warn)">still open — preview only, cannot be fed</b>')+'</span>'+
       '<span style="flex:1"></span>'+
+      // THE PERIOD TOTAL is the sum of the Total basic column for the workers the
+      // button would write -- the same figure the button carries, by construction.
+      '<span class="hint" title="Sum of Total basic (actuals + bonus) for the workers this feed would write">Total basic <b style="color:var(--ink);font-size:13px">'+money(d.total_basic!=null?d.total_basic:d.total)+'</b>'+
+        ' · '+fmt(rows.length)+' worker'+(rows.length===1?"":"s")+'</span>'+
+      '<button type="button" class="btn sm" id="fw-xlsx" title="Download this '+esc(w)+'\u2019s payroll preview as Excel">&#8681; Excel</button>'+
       '<span class="hint">'+(d.bonus_enabled
         ? 'Off-day bonus '+money(d.bonus_amount)+' on full attendance'
         : 'Off-day bonus off')+'</span>'+
@@ -820,7 +844,8 @@
     // The honest empty state: what stands between this week and being fed, in
     // the server's own words.
     if(d.cannot_feed){
-      h+='<div class="banner warn"><b>Not yet:</b> '+esc(d.cannot_feed)+'.</div>';
+      // a missing capability is not "not yet" -- it is who, not when
+      h+='<div class="banner warn"><b>'+(d.may_feed===0?'Preview only — ':'Not yet: ')+'</b>'+esc(d.cannot_feed)+'.</div>';
     }
     // THE TRANSITION MONTH: what weekly feeds already paid inside this month is
     // not in it, and says so, so payroll can reconcile the first monthly figure
@@ -851,22 +876,28 @@
          (d.already_fed.length===1?'':'s')+' already fed for '+esc(d.period_label||d.week_stamp||"")+'</b>'+
          ' — re-feeding the same '+esc(w)+' does nothing, by design.</div>';
     }
-    h+='<table><thead><tr><th>Worker</th><th class="n">Actuals</th><th class="n">Days</th>'+
-       '<th>Off day</th><th class="n">Attended</th><th>Bonus</th>'+
+    h+='<table><thead><tr><th>Worker</th><th class="n">Actuals</th>'+
+       '<th class="n" title="Distinct dates with paid work in the '+esc(w)+'">Days worked</th>'+
+       '<th>Off day</th><th>Bonus</th>'+
        (monthly?'<th class="n">Already paid weekly</th>':'')+
-       '<th class="n">'+(monthly?'Monthly':'Weekly')+' total</th></tr></thead><tbody>';
+       '<th class="n" title="Actuals + Bonus: the figure written to Employee.custom_basic_pay">Total basic</th></tr></thead><tbody>';
     rows.concat(skipped).forEach(function(r){
       h+='<tr'+(r.skipped?' style="opacity:.55"':'')+'><td><b>'+esc(r.employee_name)+'</b>'+
-         '<div class="hint">'+esc(r.employee)+(r.was_week?(' · last fed '+esc(r.was_week)):'')+'</div></td>'+
+         '<div class="hint">'+esc(r.employee)+(r.was_week?(' · last fed '+esc(r.was_week)):'')+'</div>'+
+         (r.skipped?'<div><span class="tag">'+esc(r.skipped)+'</span></div>':'')+'</td>'+
          '<td class="n">'+money(r.actuals)+'</td><td class="n">'+fmt(r.days_worked)+'</td>'+
          '<td>'+esc(r.off_day||"—")+(r.off_day_assumed?' <span class="tag">assumed</span>':'')+
          (r.public_holidays?'<div class="hint">holiday: '+esc(r.public_holidays)+'</div>':'')+'</td>'+
-         '<td class="n">'+fmt(r.attended)+' / '+fmt(r.working_days)+'</td>'+
          '<td>'+feedReason(r)+'</td>'+
          (monthly?'<td class="n">'+(r.excluded_weekly>0?money(r.excluded_weekly)+'<div class="hint">'+esc(r.excluded_runs||"")+'</div>':'—')+'</td>':'')+
-         '<td class="n"><b>'+money(r.total)+'</b></td></tr>';
+         '<td class="n"><b style="font-size:13px">'+money(r.total)+'</b>'+
+           (r.skipped?'<div class="hint">not in this feed</div>':'')+'</td></tr>';
     });
-    h+='</tbody></table>';
+    h+='</tbody><tfoot><tr><td><b>Total basic to feed</b><div class="hint">'+fmt(rows.length)+' worker'+(rows.length===1?"":"s")+'</div></td>'+
+       '<td class="n">'+money(rows.reduce(function(a,r){ return a+(+r.actuals||0); },0))+'</td><td></td><td></td>'+
+       '<td>'+money(rows.reduce(function(a,r){ return a+(+r.bonus||0); },0))+'</td>'+
+       (monthly?'<td></td>':'')+
+       '<td class="n"><b style="font-size:13px">'+money(d.total_basic!=null?d.total_basic:d.total)+'</b></td></tr></tfoot></table>';
     box.innerHTML=h;
     wireFeed();
   }
@@ -882,6 +913,7 @@
     if(el("fw-prev")) el("fw-prev").onclick=function(){ feedStep(cur?{date:cur,step:-1}:{latest:1}); };
     if(el("fw-next")) el("fw-next").onclick=function(){ feedStep(cur?{date:cur,step:1}:{latest:1}); };
     if(el("fw-latest")) el("fw-latest").onclick=function(){ ST.feedFrom=null; feedWeek(false); };
+    if(el("fw-xlsx")) el("fw-xlsx").onclick=exportFeedExcel;
     if(el("fw-write")) el("fw-write").onclick=function(){
       var d=ST.feed||{};
       if(!confirm("Feed "+(d.rows||[]).length+" worker total"+((d.rows||[]).length===1?"":"s")+
@@ -2551,6 +2583,71 @@
     daily.forEach(function(r){ lines.push(keys.map(function(kk){ return cell(r[kk]); }).join(",")); });
     dl(workerFileBase(d)+".csv", lines.join("\r\n"));
     toast("Excel library couldn't load — exported the day log as CSV instead","bad");
+  }
+
+  // ── Payroll tab → Excel: the panel's own columns, one row per worker ──
+  // Built from ST.feed, the same preview the button writes from, so the sheet's
+  // Total basic is the figure payroll would receive. A Weeks sheet carries the
+  // bonus verdict per worker per week, which the panel shows on hover.
+  function feedSheetRows(){
+    var d=ST.feed||{}, monthly=(d.frequency==="Monthly");
+    var out=(d.rows||[]).concat(d.skipped||[]).map(function(r){
+      var o={ "Worker":r.employee_name||"", "ID":r.employee||"",
+        "Actuals KES":+r.actuals||0, "Days worked":+r.days_worked||0,
+        "Off day":(r.off_day||"")+(r.off_day_assumed?" (assumed)":""),
+        "Public holidays":r.public_holidays||"",
+        "Bonus KES":+r.bonus||0, "Bonus weeks":bonusWeeksText(r), "Bonus detail":r.bonus_reason||"" };
+      if(monthly) o["Already paid weekly KES"]=+r.excluded_weekly||0;
+      o["Total basic KES"]=+r.total||0;
+      o["Status"]=r.skipped?r.skipped:"to feed";
+      return o;
+    });
+    if(out.length){
+      var t={}; Object.keys(out[0]).forEach(function(k){ t[k]=""; });
+      t["Worker"]="TOTAL BASIC TO FEED"; t["ID"]=fmt((d.rows||[]).length)+" workers";
+      t["Actuals KES"]=(d.rows||[]).reduce(function(a,r){ return a+(+r.actuals||0); },0);
+      t["Bonus KES"]=(d.rows||[]).reduce(function(a,r){ return a+(+r.bonus||0); },0);
+      t["Total basic KES"]=+(d.total_basic!=null?d.total_basic:d.total)||0;
+      out.push(t);
+    }
+    return out;
+  }
+  function feedWeekRows(){
+    var d=ST.feed||{}, out=[];
+    (d.rows||[]).concat(d.skipped||[]).forEach(function(r){
+      (r.bonus_weeks||[]).forEach(function(w){
+        out.push({ "Worker":r.employee_name||"", "ID":r.employee||"", "Week from":w.week_from, "Week to":w.week_to,
+          "Bonus KES":+w.amount||0, "Reason":w.note||"" });
+      });
+    });
+    return out;
+  }
+  function feedFileBase(){
+    var d=ST.feed||{};
+    return (orgPrefix()+"Payroll "+(d.week_from||"")+" to "+(d.week_to||"")).replace(/[\\/:*?"<>|]+/g,"-");
+  }
+  function exportFeedExcel(){
+    var btn=el("fw-xlsx"), rows=feedSheetRows();
+    if(!rows.length){ toast("Nothing loaded to export","bad"); return; }
+    var old=btn?btn.innerHTML:""; if(btn){ btn.textContent="Preparing…"; btn.disabled=true; }
+    ensureXLSX(function(ok){
+      try{
+        if(ok && window.XLSX){
+          var wb=window.XLSX.utils.book_new();
+          window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(rows), "Payroll");
+          var wk=feedWeekRows();
+          if(wk.length) window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(wk), "Bonus weeks");
+          window.XLSX.writeFile(wb, feedFileBase()+".xlsx");
+        } else {
+          var cell=function(v){ v=(v==null?"":String(v)); if(/[",\r\n]/.test(v)){ v='"'+v.replace(/"/g,'""')+'"'; } return v; };
+          var keys=Object.keys(rows[0]);
+          var lines=[keys.map(cell).join(",")];
+          rows.forEach(function(r){ lines.push(keys.map(function(k){ return cell(r[k]); }).join(",")); });
+          dl(feedFileBase()+".csv", lines.join("\r\n"));
+          toast("Excel library couldn't load — exported as CSV instead","bad");
+        }
+      } finally { if(btn){ btn.innerHTML=old; btn.disabled=false; } }
+    });
   }
 
   // ── Excel export: real two-sheet .xlsx via SheetJS (lazy CDN load), CSV fallback ──

@@ -11,7 +11,7 @@ import json
 
 import frappe
 
-from work_management import pay_period, pay_week
+from work_management import capabilities, pay_period, pay_week
 from work_management.api.config import ACCOUNTS_RELEASE, FEED_KIND, PAYROLL_FEED, get_config
 from work_management.api.payment import (payroll_feed_run, payroll_preconditions,
                                           weekly_earnings, weekly_spoken_for)
@@ -178,6 +178,37 @@ def month_bonus(employee, month_from, month_to, shape, today, bonus_on, bonus_am
     return weeks
 
 
+def feed_access():
+    """{"may": 0/1, "roles": [roles granted Feed payroll]} for the session user.
+
+    THE ONE GATE ON FEEDING PAYROLL. Until it existed, anybody who could log in
+    could press the button or POST the action: the panel checked the pay mode,
+    the configuration and the period, and never who was asking. Settings ›
+    Capabilities › "Feed payroll" decides it, System Manager by default. Asked
+    by the preview (so the button is disabled with the reason) AND by the write
+    (so a hand-made POST is refused) -- a hidden button is a courtesy, not a gate.
+    """
+    granted = (get_config().get("capabilities") or {}).get("feed_payroll") or []
+    may = capabilities.may("feed_payroll", frappe.get_roles(), {"feed_payroll": granted})
+    return {"may": 1 if may else 0, "roles": list(granted)}
+
+
+def no_feed_access_reason(access):
+    return ("you do not hold the \u201cFeed payroll\u201d capability. Work Management "
+            "Settings \u203a Capabilities grants it to: "
+            + (", ".join(access["roles"]) or "System Manager"))
+
+
+def total_basic(actuals, bonus):
+    """What one worker's period writes to Employee.custom_basic_pay: actuals + bonus.
+
+    The Payroll tab's "Total basic" column, its period total and the feed's write
+    all read this one figure (row["total"]), so the screen cannot show one number
+    and payroll receive another.
+    """
+    return frappe.utils.flt(frappe.utils.flt(actuals) + frappe.utils.flt(bonus), 2)
+
+
 def wants_post():
     """True unless this arrived over HTTP as something other than POST.
 
@@ -301,7 +332,7 @@ def feed_preview(week_from=None, week_to=None, farm=None, employee=None):
         rest = [d for w in weeks for d in w["rest"]]
         public = [d for w in weeks for d in w["public"]]
 
-        total = frappe.utils.flt(earned.owed) + bonus
+        total = total_basic(earned.owed, bonus)
         row = {
             "employee": earned.employee, "employee_name": name,
             "actuals": frappe.utils.flt(earned.owed, 2),
@@ -403,6 +434,11 @@ def feed_preview(week_from=None, week_to=None, farm=None, employee=None):
     out["skipped"] = skipped
     out["would_write"] = len(rows)
     out["total"] = frappe.utils.flt(sum(r["total"] for r in rows), 2)
+    # the header's figure: exactly what the button writes, so it sums the rows
+    # that would be written and nothing else. Skipped workers are totalled apart.
+    out["total_basic"] = out["total"]
+    out["skipped_total"] = frappe.utils.flt(sum(frappe.utils.flt(r.get("total")) for r in skipped
+                                                 if not r.get("hr_question")), 2)
     out["hr_questions"] = [r for r in skipped if r.get("hr_question")]
     out["assumed_off_day"] = [r for r in (rows + skipped) if r.get("off_day_assumed")]
     out["already_fed"] = [r for r in skipped if r.get("already_fed")]
@@ -412,6 +448,9 @@ def feed_preview(week_from=None, week_to=None, farm=None, employee=None):
     # configuration, then the week, then whether there is anything left to do.
     mode = get_config().get("payment_mode")
     out["payment_mode"] = mode
+    access = feed_access()
+    out["may_feed"] = access["may"]
+    out["feed_roles"] = access["roles"]
     reason = None
     if mode != PAYROLL_FEED:
         # ONE PAYMENT PATH AT A TIME, EVER. On a site that releases through
@@ -421,6 +460,8 @@ def feed_preview(week_from=None, week_to=None, farm=None, employee=None):
         reason = ("this project's payment mode is \u201c" + str(mode or ACCOUNTS_RELEASE)
             + "\u201d, so workers are paid by sending runs to accounts rather than "
             "by feeding payroll")
+    elif not access["may"]:
+        reason = no_feed_access_reason(access)
     elif missing:
         reason = "not configured: " + "; ".join(missing)
     elif not complete:
@@ -456,6 +497,12 @@ def feed_write(plan):
     One worker failing does not stop the rest: the others are independent, and
     the report names who was left out.
     """
+    access = feed_access()
+    if not access["may"]:
+        # the write's own refusal, whatever the plan says: a plan is a dict a
+        # caller can build, so can_feed inside it proves nothing.
+        frappe.throw("Cannot feed payroll: " + no_feed_access_reason(access) + ".",
+                     frappe.PermissionError)
     written = 0
     runs = []
     failed = []

@@ -199,18 +199,24 @@ class TestThePanelExplainsItselfWhenItCannotFeed(unittest.TestCase):
 
 	def test_the_screen_renders_the_reason(self):
 		at = self.js.index("function renderFeed(")
-		block = self.js[at:at + 2500]
+		# the whole panel renderer: a fixed character window broke every time
+		# the header grew (Total basic, Excel) without the button moving
+		block = self.js[at:self.js.index("function wireFeed(", at)]
 		self.assertIn("d.cannot_feed", block)
 		self.assertIn("Not yet:", block)
 
 	def test_the_button_is_gated_on_the_flag_not_on_the_row_count(self):
 		at = self.js.index("function renderFeed(")
-		block = self.js[at:at + 2500]
+		# the whole panel renderer: a fixed character window broke every time
+		# the header grew (Total basic, Excel) without the button moving
+		block = self.js[at:self.js.index("function wireFeed(", at)]
 		self.assertIn("can=!!d.can_feed", block)
 
 	def test_the_button_says_what_it_will_pay(self):
 		at = self.js.index("function renderFeed(")
-		block = self.js[at:at + 2500]
+		# the whole panel renderer: a fixed character window broke every time
+		# the header grew (Total basic, Excel) without the button moving
+		block = self.js[at:self.js.index("function wireFeed(", at)]
 		self.assertIn("'Feed '+esc(w)+' to payroll — '+money(d.total)", block)
 
 	def test_the_already_fed_state_is_shown_rather_than_left_blank(self):

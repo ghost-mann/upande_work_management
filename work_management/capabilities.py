@@ -62,6 +62,10 @@ CATALOGUE = [
 	_cap("handle_payments", "Work with payments",
 		"See and act on the payment screens at all. Without it the screen is "
 		"read-only, whoever may eventually send or approve a run."),
+	_cap("feed_payroll", "Feed payroll",
+		"Write a closed pay period's totals to Employee.custom_basic_pay from the "
+		"Payroll tab. In payroll-feed mode that IS the payment: it creates each "
+		"worker's run already paid. Anyone may still open the tab and preview."),
 ]
 
 BY_KEY = {cap.key: cap for cap in CATALOGUE}
