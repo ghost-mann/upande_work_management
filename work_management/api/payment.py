@@ -4718,10 +4718,13 @@ def wm_payment(**kwargs):
             ak_err = None
             if pc.status in ("Sent", "Cancelled"):
                 ak_err = "This check is " + pc.status + "."
-            elif not pc_reason:
+            # HR and the GM acknowledge without typing a reason (the user, 2026-11-30): a
+            # default naming the step is logged. A farm manager still says why.
+            elif not pc_reason and not (pc_hr or pc_gm):
                 ak_err = "Say why (it is logged with the acknowledgement)."
             elif not ak_keys or ak_code not in WMI_CLASS or WMI_CLASS[ak_code][0] != "ack":
                 ak_err = "Pick the issues to acknowledge."
+            ak_reason = pc_reason or ("Acknowledged by the GM" if pc_gm else "Acknowledged by HR")
             ak_now = {}
             if not ak_err:
                 for i in wmi_issues(pc, None, ak_keys):
@@ -4764,7 +4767,7 @@ def wm_payment(**kwargs):
                     fx.amount_before = i["amount"]
                     fx.fixed_by = frappe.session.user
                     fx.fixed_at = frappe.utils.now()
-                    fx.reason = pc_reason
+                    fx.reason = ak_reason
                     fx.insert(ignore_permissions=True)
                 frappe.db.commit()
                 out["acknowledged"] = len(ak_keys)

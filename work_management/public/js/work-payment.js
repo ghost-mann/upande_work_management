@@ -2673,7 +2673,7 @@
         h+='<div class="pc-bar"><a class="btn sm solid" href="/work-actuals?'+mwq+'&farm='+encodeURIComponent(parts[0])+'" target="_blank" rel="noopener">Open Missing work for '+esc(parts[0])+'</a>'+
            '<span style="font-size:11px;color:var(--mute)">Present (scan or attendance) with no work recorded and no reason given. Enter the work, or say why there was none.</span></div>';
       }
-      if(mine && cls==="ack") h+='<div class="pc-bar"><button class="btn sm good" id="pci-ack">Acknowledge selected</button><label style="font-size:12px"><input type="checkbox" id="pci-all"> select all '+fmt(shown.filter(function(i){return !i.acked;}).length)+'</label><span style="font-size:11px;color:var(--mute)">Uses the reason box above; logged per row.</span></div>';
+      if(mine && cls==="ack") h+='<div class="pc-bar"><button class="btn sm good" id="pci-ack">Acknowledge selected</button><label style="font-size:12px"><input type="checkbox" id="pci-all"> select all '+fmt(shown.filter(function(i){return !i.acked;}).length)+'</label><span style="font-size:11px;color:var(--mute)">'+((me.hr||me.gm)?'Reason optional for HR and the GM; logged per row.':'Uses the reason box above; logged per row.')+'</span></div>';
       h+='<div class="tablewrap"><div class="tablescroll"><table><thead><tr>'+(cls==="ack"&&mine?'<th></th>':'')+'<th>Worker</th><th>Date</th><th>'+esc(TX("top_singular","Farm"))+'</th><th>Record</th><th>Detail</th><th class="n">KES</th><th>State</th><th></th></tr></thead><tbody>';
       shown.forEach(function(i){
         var ops=(fixOps[i.code]||[]).map(function(o){ return o[0]==="set_qty"?
@@ -2691,7 +2691,9 @@
       box.querySelectorAll("[data-pck]").forEach(function(b){ b.onclick=function(){ PCI.code=b.getAttribute("data-pck"); pcIssues(c, me); }; });
       if(el("pci-all")) el("pci-all").onchange=function(){ var on=this.checked; box.querySelectorAll("[data-pcis]").forEach(function(x){ x.checked=on; }); };
       if(el("pci-ack")) el("pci-ack").onclick=function(){
-        var r=pcReason(); if(!r) return;
+        // HR and the GM need no reason to acknowledge (a default is logged); a farm manager does
+        var r=(el("pc-reason")&&el("pc-reason").value||"").trim();
+        if(!r && !(me.hr||me.gm)){ r=pcReason(); if(!r) return; }
         var keys=[]; box.querySelectorAll("[data-pcis]").forEach(function(x){ if(x.checked) keys.push(x.getAttribute("data-pcis")); });
         if(!keys.length){ toast("Tick the rows to acknowledge","bad"); return; }
         this.disabled=true;
