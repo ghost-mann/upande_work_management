@@ -8,7 +8,10 @@ This closes that gap. When an Absent record is submitted, any unpaid pay that
 worker has on that day is set to 0. The quantity is kept, so the plan's progress
 is unchanged. Each change is logged as a Payroll Check Fix, against the open
 check that covers the day when there is one. Cancelling the Absent record puts
-the pay back. A daily sweep catches attendance written without its hooks.
+the pay back, and so does HR approving an Attendance Request for the day: HRMS
+turns the Absent into Present with db_set, which fires no Attendance hook
+(2026-11-30). A daily sweep catches attendance written without its hooks, both
+ways: pay left on an Absent day, and pay still zeroed on a day no longer Absent.
 
 A day somebody confirmed present by hand when the work was saved (no scan yet,
 see presence_confirmed_by) is left for HR: the payroll check raises it to them.
@@ -99,7 +102,7 @@ def zero_day(employee, day, why=None):
 	return rows
 
 
-def restore_day(employee, day):
+def restore_day(employee, day, why=None):
 	"""Undo zero_day() once the day is no longer Absent. Only rows this rule
 	zeroed, still at 0 and still unpaid."""
 	fixes = frappe.get_all("Work Management Payroll Check Fix",
@@ -116,7 +119,7 @@ def restore_day(employee, day):
 		frappe.db.set_value("Work Actuals Employee", f.zeroed_row, "amount", f.amount_before, update_modified=False)
 		_retotal(f.zeroed_actuals)
 		frappe.db.set_value("Work Management Payroll Check Fix", f.name, "reason",
-			(f.reason or "") + " Restored " + frappe.utils.now()[:16] + ": the Absent record was cancelled.",
+			(f.reason or "") + " Restored " + frappe.utils.now()[:16] + ": " + (why or "the Absent record was cancelled") + ".",
 			update_modified=False)
 		back.append(f.zeroed_row)
 	return back
@@ -134,6 +137,19 @@ def on_attendance_cancel(doc, method=None):
 		return
 	if not is_absent(doc.employee, doc.attendance_date):
 		restore_day(doc.employee, doc.attendance_date)
+
+
+def on_attendance_request_submit(doc, method=None):
+	"""HR approved a correction: every day it covers that is no longer Absent gets
+	back the pay the Absent rule took. Runs after HRMS has updated the Attendance."""
+	if not doc.employee or not doc.from_date:
+		return
+	day = frappe.utils.getdate(doc.from_date)
+	last = frappe.utils.getdate(doc.to_date or doc.from_date)
+	while day <= last:
+		if not is_absent(doc.employee, day):
+			restore_day(doc.employee, day, "attendance corrected by " + doc.name)
+		day = frappe.utils.add_days(day, 1)
 
 
 def sweep(days=60):
@@ -155,5 +171,13 @@ def sweep(days=60):
 			AND pp.status IN ('Present', 'Half Day', 'Work From Home'))
 	""", (frappe.utils.add_days(frappe.utils.today(), -days),), as_dict=True):
 		n = n + len(zero_day(r.employee, r.work_date, "daily sweep"))
+	# and the other way: pay this rule zeroed on a day that is no longer Absent
+	for r in frappe.db.sql("""
+		SELECT DISTINCT fx.employee, fx.work_date FROM `tabWork Management Payroll Check Fix` fx
+		WHERE fx.kind = 'zeroed' AND fx.issue = %s AND fx.reason LIKE %s AND fx.reason NOT LIKE %s
+		  AND fx.work_date >= %s""", (ISSUE, TAG + "%", "% Restored %",
+			frappe.utils.add_days(frappe.utils.today(), -days)), as_dict=True):
+		if not is_absent(r.employee, r.work_date):
+			n = n + len(restore_day(r.employee, r.work_date, "daily sweep: the day is no longer Absent"))
 	frappe.db.commit()
 	return n

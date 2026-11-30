@@ -60,3 +60,27 @@ class TestRules(unittest.TestCase):
 
 if __name__ == "__main__":
 	unittest.main()
+
+
+class TestCorrectedAttendanceGivesPayBack(unittest.TestCase):
+	"""Live 2026-11-30: an approved Attendance Request turns Absent into Present with
+	db_set -- no cancel, no Attendance hook -- so pay the Absent rule zeroed stayed at 0
+	(4 Vale guards on 27 Nov). Approving the request, and the daily sweep, now give it back."""
+
+	def test_attendance_request_approval_restores(self):
+		h = (ROOT / "hooks.py").read_text()
+		self.assertIn('"Attendance Request"', h)
+		self.assertIn('"on_submit": "work_management.absent_pay.on_attendance_request_submit"', h)
+		body = SRC[SRC.index("def on_attendance_request_submit"):]
+		self.assertIn("is_absent(", body[:900])
+		self.assertIn("restore_day(", body[:900])
+
+	def test_sweep_restores_days_no_longer_absent(self):
+		body = SRC[SRC.index("def sweep"):]
+		self.assertIn("restore_day(", body)
+		self.assertIn("not is_absent(", body)
+
+	def test_restore_says_why(self):
+		body = SRC[SRC.index("def restore_day"):SRC.index("def on_attendance_submit")]
+		self.assertIn("def restore_day(employee, day, why=None)", SRC)
+		self.assertIn("why or", body)

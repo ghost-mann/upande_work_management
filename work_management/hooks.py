@@ -105,6 +105,10 @@ doc_events = {
 		"on_submit": "work_management.absent_pay.on_attendance_submit",
 		"on_cancel": "work_management.absent_pay.on_attendance_cancel",
 	},
+	# HR's correction turns Absent into Present without a cancel: give the pay back
+	"Attendance Request": {
+		"on_submit": "work_management.absent_pay.on_attendance_request_submit",
+	},
 }
 
 override_whitelisted_methods = {
