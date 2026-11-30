@@ -2636,7 +2636,8 @@ def wm_payment(**kwargs):
             hd_wk = frappe.utils.flt(STANDARD_DAY.get("weekday")) or 8
             hd_scaled = 0
             if hd_full > 0 and hd_full < hd_wk:
-                hd_scaled = min(round(frappe.utils.flt(r.hours) * hd_wk / hd_full, 2), hd_wk)
+                hd_scaled = max(frappe.utils.flt(r.hours),
+                                min(round(frappe.utils.flt(r.hours) * hd_wk / hd_full, 2), hd_wk))
             if hd_uom in ("hour", "hours", "hr", "hrs") and frappe.utils.flt(r.hours) > 0:
                 if abs(frappe.utils.flt(r.qty) - frappe.utils.flt(r.hours)) > 0.005 and \
                         not (hd_scaled and abs(frappe.utils.flt(r.qty) - hd_scaled) <= 0.01):

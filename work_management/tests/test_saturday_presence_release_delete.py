@@ -38,8 +38,16 @@ class TestSaturdayHourly(unittest.TestCase):
 		hrs = 0
 		if hourly and std_h > 0 and std_h < wk:
 			hrs = qty
-			qty = min(round(qty * wk / std_h, 2), wk)
+			qty = max(qty, min(round(qty * wk / std_h, 2), wk))
 		return qty, hrs
+
+	def test_a_long_shift_is_never_cut(self):
+		# live 2026-11-30: a 12-hour security shift typed on Saturday 21 Nov was
+		# saved as 8, so the plan's target could never be met and pay fell short.
+		# Scaling lifts a short day to a full one; it never lowers what was typed.
+		self.assertEqual(self.scale(12, 6), (12, 12))
+		self.assertEqual(self.scale(600, 6), (600, 600))
+		self.assertEqual(self.scale(7, 6), (8.0, 7))
 
 	def test_a_full_saturday_pays_a_full_day(self):
 		self.assertEqual(self.scale(6, 6), (8.0, 6))
@@ -62,7 +70,7 @@ class TestSaturdayHourly(unittest.TestCase):
 	def test_the_code_does_this(self):
 		s = src("actuals.py")
 		self.assertIn("if wmg_hourly and wmg_full_h > 0 and wmg_full_h < wmg_wk_h:", s)
-		self.assertIn("qty = min(round(qty * wmg_wk_h / wmg_full_h, 2), wmg_wk_h)", s)
+		self.assertIn("qty = max(qty, min(round(qty * wmg_wk_h / wmg_full_h, 2), wmg_wk_h))", s)
 		self.assertIn('wmg_full_h = frappe.utils.flt(HOURLY_FULL_DAY.get("saturday"))', s)
 		self.assertIn('wmg_full_h = frappe.utils.flt(HOURLY_FULL_DAY.get("sunday"))', s)
 		# an edit shows the hours worked on both weekend days, so saving again does not scale twice

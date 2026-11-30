@@ -1772,6 +1772,9 @@ def wm_actuals(**kwargs):
                     # (HOURLY_FULL_DAY). Capped at a full weekday, so a clerk who still
                     # types 8 pays the same wage, not more. hours keeps what was worked;
                     # the quantity is the paid hours.
+                    # NEVER BELOW WHAT WAS TYPED (2026-11-30): the cap cut a 12-hour
+                    # security shift on Saturday 21 Nov to 8, so the plan's target could
+                    # not be met and the pay fell short. It lifts a short day, nothing more.
                     wmg_wk_h = frappe.utils.flt(STANDARD_DAY.get("weekday")) or 8
                     wmg_full_h = 0
                     if wd_i == 5:
@@ -1780,7 +1783,7 @@ def wm_actuals(**kwargs):
                         wmg_full_h = frappe.utils.flt(HOURLY_FULL_DAY.get("sunday"))
                     if wmg_hourly and wmg_full_h > 0 and wmg_full_h < wmg_wk_h:
                         hrs = qty
-                        qty = min(round(qty * wmg_wk_h / wmg_full_h, 2), wmg_wk_h)
+                        qty = max(qty, min(round(qty * wmg_wk_h / wmg_full_h, 2), wmg_wk_h))
                     etype = frappe.db.get_value("Employee", emp, "employment_type")
                     # the same test the substitute picker and payment use. Reading
                     # employment_type alone here meant a person payment WOULD pay had
