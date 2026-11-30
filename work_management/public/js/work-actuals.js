@@ -66,6 +66,16 @@
   // a site whose tasks are named by subject looks exactly as it did.
   var TASK_NAMES={};
   function taskName(t){ return (t && TASK_NAMES[t]) || t || ""; }
+  // hourly tasks: the weekend days on which N hours worked are paid as a full
+  // weekday (Work Management Settings, hourly full day Saturday / Sunday)
+  function hourlyWeekendHint(a){
+    var f=a.hourly_full_day||{}, wk=Number(f.weekday||8), parts=[];
+    [["Saturday",f.saturday],["Sunday",f.sunday]].forEach(function(x){
+      var h=Number(x[1]||0); if(h>0 && h<wk) parts.push(x[0]+" "+h+" hours");
+    });
+    if(!parts.length) return '';
+    return '<span style="color:#1d4ed8"><b>Hourly task:</b> on the weekend type the hours worked — '+parts.join(", ")+' is a full day and is paid as '+wk+'</span>';
+  }
   // HOW LONG A DAY IS, for pre-filling the hours box. Mirrors
   // work_management/split_day.py: Saturday is short and Sunday is not, which is
   // the shape these farms work. The model comes from the server so a site that
@@ -671,7 +681,7 @@
           '<span><b style="color:#b91c1c">A</b> marked Absent — if they were at work, enter the quantity and tick them present on saving (HR gets an attendance correction)</span>'+
           '<span><b style="color:#a06000">?</b> no record either way — presence unknown; on saving you confirm who was at work</span>'+
           '<span><b style="color:#7c3aed">✓ conf</b> no scan yet, confirmed present by hand (HR checks it)</span>'+
-          (a.hourly?'<span style="color:#1d4ed8"><b>Hourly task:</b> on a Saturday type the hours worked — 6 hours is a full day and is paid as 8</span>':'')+
+          (a.hourly?hourlyWeekendHint(a):'')+
           '</div>'+
           '<div style="overflow-x:auto"><table class="grid"><thead><tr>'+
           '<th class="wname">Worker</th>';

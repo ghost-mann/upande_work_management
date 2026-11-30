@@ -73,6 +73,10 @@
   "std_hours_saturday",
   "column_break_split",
   "std_hours_sunday",
+  "sb_hourly_weekend",
+  "hourly_full_day_saturday",
+  "column_break_hourly_weekend",
+  "hourly_full_day_sunday",
   "tab_rates",
   "sb_rates",
   "current_daily_wage",
@@ -435,6 +439,32 @@
    "precision": "2",
    "label": "Standard hours, Sunday",
    "description": "Sunday is worked on these farms, so it is a full day by default. Set it to zero for a site that does not work Sundays — a zero day contributes no man-days rather than dividing by nothing."
+  },
+  {
+   "fieldname": "sb_hourly_weekend",
+   "fieldtype": "Section Break",
+   "label": "Hourly tasks on the weekend",
+   "description": "For tasks measured in Hours: on these days the hours typed are the hours worked, and this many hours is paid as a full weekday (Monday to Friday hours x the hourly rate). Part days are paid in proportion, never more than a full day. Set a day to the weekday's hours (8) to pay hours as typed."
+  },
+  {
+   "fieldname": "hourly_full_day_saturday",
+   "fieldtype": "Float",
+   "default": "6",
+   "precision": "2",
+   "label": "Hourly full day, Saturday (hours)",
+   "description": "Six by default: 6 hours worked on a Saturday is paid as 8."
+  },
+  {
+   "fieldname": "column_break_hourly_weekend",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "hourly_full_day_sunday",
+   "fieldtype": "Float",
+   "default": "6",
+   "precision": "2",
+   "label": "Hourly full day, Sunday (hours)",
+   "description": "Six by default: 6 hours worked on a Sunday is paid as 8."
   },
   {
    "fieldname": "tab_rates",
@@ -882,7 +912,7 @@
  "idx": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-26 12:00:00.000000",
+ "modified": "2026-11-30 13:58:09.847749",
  "modified_by": "Administrator",
  "module": "Work Management",
  "name": "Work Management Settings",

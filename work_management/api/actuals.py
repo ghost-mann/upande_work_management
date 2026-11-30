@@ -25,6 +25,7 @@ def wm_actuals(**kwargs):
     ALLOW_CONCURRENT_PLANS = _cfg["allow_concurrent_master_plans"]
     ALLOW_SPLIT_DAY = _cfg["allow_split_day"]
     STANDARD_DAY = _cfg["standard_day"]
+    HOURLY_FULL_DAY = _cfg["hourly_full_day"]
 
     # ==================================================================
     # SERVER SCRIPT — "WM Actuals" (API, api_method=wm_actuals)
@@ -136,6 +137,12 @@ def wm_actuals(**kwargs):
     # worked on these farms, so it is a full day and not zero -- a zero there would
     # divide by nothing on every Sunday row. Mirrors work_management/split_day.py,
     # which is unit-tested; keep the two in step.
+    # HOURLY TASKS ON THE WEEKEND (2026-11-30). How many hours make a full, paid day
+    # for an hourly task on a Saturday and on a Sunday: that many hours worked are
+    # paid as a full weekday (8 x the hourly rate). Separate from STANDARD_DAY, which
+    # is the man-day denominator -- Sunday stays an 8-hour man-day. In the app these
+    # come from Work Management Settings (hourly_full_day_saturday / _sunday);
+    # 8 or more on a day switches the scaling off for it.
 
     # OFF-DAY REQUESTS, switched in Work Management Settings and off by default.
     # Read from the stored row rather than through the meta, so a site whose
@@ -940,6 +947,12 @@ def wm_actuals(**kwargs):
             "saturday": frappe.utils.flt(STANDARD_DAY.get("saturday")),
             "sunday": frappe.utils.flt(STANDARD_DAY.get("sunday")),
         }
+        # the screen's hint for hourly tasks: which weekend days pay N hours as a full day
+        a["hourly_full_day"] = {
+            "weekday": frappe.utils.flt(STANDARD_DAY.get("weekday")) or 8,
+            "saturday": frappe.utils.flt(HOURLY_FULL_DAY.get("saturday")),
+            "sunday": frappe.utils.flt(HOURLY_FULL_DAY.get("sunday")),
+        }
         # total block area (Ha) = primary block_section + extra_blocks, summed from Warehouse.custom_area_ha
         block_area = 0
         bset = {}
@@ -1215,10 +1228,13 @@ def wm_actuals(**kwargs):
                     FROM `tabWork Actuals Employee` WHERE parent = %s
             """, (seed_from,), as_dict=True):
                 cells[str(r.employee) + "~" + str(r.work_date)] = r.actual_quantity
-                # an hourly task's short day was saved as paid hours (6 worked -> 8):
+                # an hourly task's weekend day was saved as paid hours (6 worked -> 8):
                 # show the hours worked, which is what is typed and converted again
-                if a.get("hourly") and frappe.utils.flt(r.hours) > 0 and \
-                        frappe.utils.getdate(r.work_date).weekday() == 5:
+                seed_wd = frappe.utils.getdate(r.work_date).weekday()
+                seed_full = frappe.utils.flt(HOURLY_FULL_DAY.get("saturday" if seed_wd == 5 else "sunday")) \
+                    if seed_wd in (5, 6) else 0
+                if a.get("hourly") and frappe.utils.flt(r.hours) > 0 and seed_full > 0 and \
+                        seed_full < (frappe.utils.flt(STANDARD_DAY.get("weekday")) or 8):
                     cells[str(r.employee) + "~" + str(r.work_date)] = frappe.utils.flt(r.hours)
                 if r.presence_confirmed_by:
                     cell_conf[str(r.employee) + "~" + str(r.work_date)] = r.presence_confirmed_by
@@ -1748,16 +1764,23 @@ def wm_actuals(**kwargs):
                     hrs = frappe.utils.flt(bits[3]) if len(bits) > 3 else 0
                     if hrs <= 0:
                         hrs = std_h
-                    # HOURLY TASKS ON A SHORT DAY (2026-11-19). A Saturday is 6 hours and
-                    # a full one still earns the daily wage (8 hours x the hourly rate),
-                    # so clerks were typing 8 for a 6-hour Saturday. The hours worked are
-                    # now scaled to the weekday's: 6 on a Saturday is paid as 8. Capped at
-                    # a full weekday, so a clerk who still types 8 pays the same wage, not
-                    # more. hours keeps what was worked; the quantity is the paid hours.
+                    # HOURLY TASKS ON THE WEEKEND (2026-11-19 Saturday, 2026-11-30 Sunday).
+                    # A weekend day is 6 hours and a full one still earns the daily wage
+                    # (8 hours x the hourly rate), so clerks were typing 8 for a 6-hour
+                    # day. The hours worked are scaled to the weekday's: 6 on a Saturday
+                    # or Sunday is paid as 8. The full day per weekend day is a setting
+                    # (HOURLY_FULL_DAY). Capped at a full weekday, so a clerk who still
+                    # types 8 pays the same wage, not more. hours keeps what was worked;
+                    # the quantity is the paid hours.
                     wmg_wk_h = frappe.utils.flt(STANDARD_DAY.get("weekday")) or 8
-                    if wmg_hourly and std_h > 0 and std_h < wmg_wk_h:
+                    wmg_full_h = 0
+                    if wd_i == 5:
+                        wmg_full_h = frappe.utils.flt(HOURLY_FULL_DAY.get("saturday"))
+                    elif wd_i == 6:
+                        wmg_full_h = frappe.utils.flt(HOURLY_FULL_DAY.get("sunday"))
+                    if wmg_hourly and wmg_full_h > 0 and wmg_full_h < wmg_wk_h:
                         hrs = qty
-                        qty = min(round(qty * wmg_wk_h / std_h, 2), wmg_wk_h)
+                        qty = min(round(qty * wmg_wk_h / wmg_full_h, 2), wmg_wk_h)
                     etype = frappe.db.get_value("Employee", emp, "employment_type")
                     # the same test the substitute picker and payment use. Reading
                     # employment_type alone here meant a person payment WOULD pay had

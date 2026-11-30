@@ -54,12 +54,38 @@ class TestSaturdayHourly(unittest.TestCase):
 		self.assertEqual(self.scale(6, 8)[0], 6)
 		self.assertEqual(self.scale(6, 6, hourly=0)[0], 6)
 
+	def test_a_full_sunday_pays_a_full_day(self):
+		# 2026-11-30: Sunday scales the same way, on its own setting (6 by default)
+		self.assertEqual(self.scale(6, 6), (8.0, 6))
+		self.assertEqual(self.scale(8, 8)[0], 8)  # setting a day to 8 switches it off
+
 	def test_the_code_does_this(self):
 		s = src("actuals.py")
-		self.assertIn("if wmg_hourly and std_h > 0 and std_h < wmg_wk_h:", s)
-		self.assertIn("qty = min(round(qty * wmg_wk_h / std_h, 2), wmg_wk_h)", s)
-		# an edit shows the hours worked, so saving again does not scale twice
-		self.assertIn('frappe.utils.getdate(r.work_date).weekday() == 5:', s)
+		self.assertIn("if wmg_hourly and wmg_full_h > 0 and wmg_full_h < wmg_wk_h:", s)
+		self.assertIn("qty = min(round(qty * wmg_wk_h / wmg_full_h, 2), wmg_wk_h)", s)
+		self.assertIn('wmg_full_h = frappe.utils.flt(HOURLY_FULL_DAY.get("saturday"))', s)
+		self.assertIn('wmg_full_h = frappe.utils.flt(HOURLY_FULL_DAY.get("sunday"))', s)
+		# an edit shows the hours worked on both weekend days, so saving again does not scale twice
+		self.assertIn("if seed_wd in (5, 6) else 0", s)
+		# the audit does not flag the rows scaled on purpose
+		self.assertIn("not (hd_scaled and abs(frappe.utils.flt(r.qty) - hd_scaled) <= 0.01)", src("payment.py"))
+
+	def test_weekend_full_day_settings(self):
+		import json, os
+		from work_management.api import config
+		here = os.path.dirname(config.__file__)
+		with open(os.path.join(here, "..", "work_management", "doctype",
+				"work_management_settings", "work_management_settings.json")) as fh:
+			meta = json.load(fh)
+		f = {x["fieldname"]: x for x in meta["fields"]}
+		for fn in ("hourly_full_day_saturday", "hourly_full_day_sunday"):
+			self.assertEqual((f[fn]["fieldtype"], f[fn]["default"]), ("Float", "6"))
+			self.assertIn(fn, meta["field_order"])
+		# get_config reads both, and zero (the new-field-on-a-Single trap) keeps the shipped 6
+		c = open(config.__file__).read()
+		self.assertIn('"hourly_full_day": {"saturday": 6.0, "sunday": 6.0}', c)
+		self.assertIn('("sunday", "hourly_full_day_sunday")', c)
+		self.assertIn('if hours not in (None, "") and float(hours) > 0:\n\t\t\tcfg["hourly_full_day"][day] = float(hours)', c)
 
 
 class TestConfirmedPresent(unittest.TestCase):

@@ -25,6 +25,7 @@ def wm_dashboard(**kwargs):
     ALLOW_CONCURRENT_PLANS = _cfg["allow_concurrent_master_plans"]
     ALLOW_SPLIT_DAY = _cfg["allow_split_day"]
     STANDARD_DAY = _cfg["standard_day"]
+    HOURLY_FULL_DAY = _cfg["hourly_full_day"]
 
     # ==================================================================
     # SERVER SCRIPT — "WM Dashboard" (API, api_method=wm_dashboard)

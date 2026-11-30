@@ -25,6 +25,7 @@ def wm_payment(**kwargs):
     ALLOW_CONCURRENT_PLANS = _cfg["allow_concurrent_master_plans"]
     ALLOW_SPLIT_DAY = _cfg["allow_split_day"]
     STANDARD_DAY = _cfg["standard_day"]
+    HOURLY_FULL_DAY = _cfg["hourly_full_day"]
 
     # ==================================================================
     # Master plan attribution: none. Every period_from/period_to in this script is
@@ -46,6 +47,8 @@ def wm_payment(**kwargs):
     # so a site that works a six-hour Friday can say so in Work Management Settings
     # instead of it being compiled in. Mirrors work_management/split_day.py, which is
     # unit-tested; keep the two in step.
+    # Hours that make a full paid day for an hourly task on a Saturday / Sunday (see
+    # wm_actuals). The hours-vs-quantity audit leaves those scaled rows alone.
 
     # WHO THIS SYSTEM PAYS
     # Task work only. Permanent, Contract and Temporary staff are salaried and paid
@@ -2623,8 +2626,20 @@ def wm_payment(**kwargs):
             # Hour -- 497 of the planners. There the same number is typed twice and
             # can be typed twice differently, and one of the two is then wrong.
             hd_uom = str(r.plan_uom or "").strip().lower()
+            # A weekend day that actuals scaled on purpose (6 worked -> 8 paid) is not
+            # a contradiction: the quantity is the hours times the full-day ratio.
+            hd_full = 0
+            if hd_i == 5:
+                hd_full = frappe.utils.flt(HOURLY_FULL_DAY.get("saturday"))
+            elif hd_i == 6:
+                hd_full = frappe.utils.flt(HOURLY_FULL_DAY.get("sunday"))
+            hd_wk = frappe.utils.flt(STANDARD_DAY.get("weekday")) or 8
+            hd_scaled = 0
+            if hd_full > 0 and hd_full < hd_wk:
+                hd_scaled = min(round(frappe.utils.flt(r.hours) * hd_wk / hd_full, 2), hd_wk)
             if hd_uom in ("hour", "hours", "hr", "hrs") and frappe.utils.flt(r.hours) > 0:
-                if abs(frappe.utils.flt(r.qty) - frappe.utils.flt(r.hours)) > 0.005:
+                if abs(frappe.utils.flt(r.qty) - frappe.utils.flt(r.hours)) > 0.005 and \
+                        not (hd_scaled and abs(frappe.utils.flt(r.qty) - hd_scaled) <= 0.01):
                     rr5 = dict(rr)
                     rr5["hours"] = frappe.utils.flt(r.hours)
                     rr5["uom"] = r.plan_uom

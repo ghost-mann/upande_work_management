@@ -246,6 +246,10 @@ def get_config():
 		# How long a full day is. The denominator every man-day figure divides by;
 		# see work_management/split_day.py, which is unit-tested.
 		"standard_day": dict(split_day.STANDARD_DAY),
+		# Hourly tasks on the weekend (2026-11-30): this many hours worked on a
+		# Saturday / Sunday are paid as a full weekday. Not the man-day
+		# denominator above -- Sunday stays an 8-hour man-day.
+		"hourly_full_day": {"saturday": 6.0, "sunday": 6.0},
 	}
 
 	try:
@@ -282,6 +286,14 @@ def get_config():
 	sunday = settings.get("std_hours_sunday")
 	if sunday not in (None, ""):
 		cfg["standard_day"]["sunday"] = float(sunday)
+	# Same zero trap: adding these to the existing Single stores '0', so zero or
+	# unset keeps the shipped 6. A site that wants no weekend scaling sets the
+	# weekday's hours (8) or more.
+	for day, field in (("saturday", "hourly_full_day_saturday"),
+			("sunday", "hourly_full_day_sunday")):
+		hours = settings.get(field)
+		if hours not in (None, "") and float(hours) > 0:
+			cfg["hourly_full_day"][day] = float(hours)
 	if settings.get("default_company"):
 		cfg["default_company"] = settings.default_company
 	if settings.get("block_exclude"):
