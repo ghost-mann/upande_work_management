@@ -70,6 +70,7 @@
   // weekday (Work Management Settings, hourly full day Saturday / Sunday)
   function hourlyWeekendHint(a){
     var f=a.hourly_full_day||{}, wk=Number(f.weekday||8), parts=[];
+    if(Number(a.daily_target||0)>wk) return '';   // long shifts (12 h guards) are paid as typed
     [["Saturday",f.saturday],["Sunday",f.sunday]].forEach(function(x){
       var h=Number(x[1]||0); if(h>0 && h<wk) parts.push(x[0]+" "+h+" hours");
     });

@@ -69,7 +69,7 @@ class TestSaturdayHourly(unittest.TestCase):
 
 	def test_the_code_does_this(self):
 		s = src("actuals.py")
-		self.assertIn("if wmg_hourly and wmg_full_h > 0 and wmg_full_h < wmg_wk_h:", s)
+		self.assertIn("if wmg_hourly and wmg_full_h > 0 and wmg_full_h < wmg_wk_h and wmg_tgt <= wmg_wk_h:", s)
 		self.assertIn("qty = max(qty, min(round(qty * wmg_wk_h / wmg_full_h, 2), wmg_wk_h))", s)
 		self.assertIn('wmg_full_h = frappe.utils.flt(HOURLY_FULL_DAY.get("saturday"))', s)
 		self.assertIn('wmg_full_h = frappe.utils.flt(HOURLY_FULL_DAY.get("sunday"))', s)
@@ -77,6 +77,14 @@ class TestSaturdayHourly(unittest.TestCase):
 		self.assertIn("if seed_wd in (5, 6) else 0", s)
 		# the audit does not flag the rows scaled on purpose
 		self.assertIn("not (hd_scaled and abs(frappe.utils.flt(r.qty) - hd_scaled) <= 0.01)", src("payment.py"))
+
+	def test_long_shifts_are_exempt(self):
+		# 2026-11-30, the user: security guards work 12-hour shifts and are paid the
+		# hours they work, weekend or not -- no weekend scaling for a plan whose day
+		# is longer than the weekday standard
+		s = src("actuals.py")
+		self.assertIn("if wmg_hourly and wmg_full_h > 0 and wmg_full_h < wmg_wk_h and wmg_tgt <= wmg_wk_h:", s)
+		self.assertIn('frappe.utils.flt(a.get("daily_target")) <= (frappe.utils.flt(STANDARD_DAY.get("weekday")) or 8)', s)
 
 	def test_weekend_full_day_settings(self):
 		import json, os

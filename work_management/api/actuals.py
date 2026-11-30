@@ -1234,7 +1234,8 @@ def wm_actuals(**kwargs):
                 seed_full = frappe.utils.flt(HOURLY_FULL_DAY.get("saturday" if seed_wd == 5 else "sunday")) \
                     if seed_wd in (5, 6) else 0
                 if a.get("hourly") and frappe.utils.flt(r.hours) > 0 and seed_full > 0 and \
-                        seed_full < (frappe.utils.flt(STANDARD_DAY.get("weekday")) or 8):
+                        seed_full < (frappe.utils.flt(STANDARD_DAY.get("weekday")) or 8) and \
+                        frappe.utils.flt(a.get("daily_target")) <= (frappe.utils.flt(STANDARD_DAY.get("weekday")) or 8):
                     cells[str(r.employee) + "~" + str(r.work_date)] = frappe.utils.flt(r.hours)
                 if r.presence_confirmed_by:
                     cell_conf[str(r.employee) + "~" + str(r.work_date)] = r.presence_confirmed_by
@@ -1781,7 +1782,10 @@ def wm_actuals(**kwargs):
                         wmg_full_h = frappe.utils.flt(HOURLY_FULL_DAY.get("saturday"))
                     elif wd_i == 6:
                         wmg_full_h = frappe.utils.flt(HOURLY_FULL_DAY.get("sunday"))
-                    if wmg_hourly and wmg_full_h > 0 and wmg_full_h < wmg_wk_h:
+                    # LONG SHIFTS ARE EXEMPT (2026-11-30): a plan whose day is longer than
+                    # the weekday (12-hour security shifts) is paid the hours worked,
+                    # weekend or not -- the user's rule for guards.
+                    if wmg_hourly and wmg_full_h > 0 and wmg_full_h < wmg_wk_h and wmg_tgt <= wmg_wk_h:
                         hrs = qty
                         qty = max(qty, min(round(qty * wmg_wk_h / wmg_full_h, 2), wmg_wk_h))
                     etype = frappe.db.get_value("Employee", emp, "employment_type")
