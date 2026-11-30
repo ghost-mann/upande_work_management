@@ -116,6 +116,13 @@ class TestTwoPeople(unittest.TestCase):
 	def test_someone_else_is_fine(self):
 		self.assertEqual(mw.two_people_err(self.EX, "gm@x"), "")
 
+	def test_gm_who_took_the_fm_step_may_take_the_gm_step_after_someone_else_took_hr(self):
+		# live 2026-11-30: the GM (koskey@) approved two Endebess reasons as farm
+		# manager, hro@ took HR, and the GM was then refused his own GM step. The
+		# design lets the GM take the FM step; HR in between is the second person.
+		ex = {"marked_by": "clerk@x", "fm_by": "gm@x", "hr_by": "hr@x", "status": "Pending GM"}
+		self.assertEqual(mw.two_people_err(ex, "gm@x"), "")
+
 
 class TestActions(unittest.TestCase):
 	def test_actions_exist(self):

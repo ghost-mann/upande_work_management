@@ -497,6 +497,12 @@ def two_people_err(excuse, user):
 		return "You marked this reason yourself, so somebody else must approve it."
 	if excuse.get("status") == "Pending GM" and user and user == excuse.get("hr_by"):
 		return "You took the HR step on this reason, so somebody else must give the GM approval."
+	# The GM may take the farm manager step (may_step), so the GM who did that is
+	# still the GM at the GM step -- as long as somebody else took the HR step in
+	# between. Without that second person (HR switched off) it stays refused.
+	if (excuse.get("status") == "Pending GM" and user and user == excuse.get("fm_by")
+			and excuse.get("hr_by") and excuse.get("hr_by") != user):
+		return ""
 	if user and user in (excuse.get("fm_by"), excuse.get("hr_by")):
 		return "You already took a step on this reason, so somebody else must take this one."
 	return ""
