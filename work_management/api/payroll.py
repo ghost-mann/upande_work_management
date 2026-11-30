@@ -58,10 +58,10 @@ def off_days_in(holiday_list, week_from, week_to):
 
     **`Holiday.weekly_off` is the field that separates the two features.** A row
     with it ticked is the worker's rest day, and working every OTHER day of the
-    week earns the bonus for it. A row without it is a public holiday, which is a
-    working day for this rule -- missing it forfeits the bonus -- and is what the
-    holiday pay multiplier doubles. Reading one as the other pays a bonus on
-    every public holiday, or double on every rest day.
+    week earns the bonus for it. A row without it is a public holiday: EXCUSED
+    for this rule (not required, so missing it never costs the bonus) and what
+    the holiday pay multiplier doubles when it is worked. Reading one as the
+    other pays a bonus on every public holiday, or double on every rest day.
     """
     out = {"weekly_off": [], "public": []}
     if not holiday_list:
@@ -99,19 +99,30 @@ def week_bonus(employee, week_from, week_to, bonus_on, bonus_amt):
         assumed = 1
         rest = [d for d in days if frappe.utils.getdate(d).weekday() == 6]
 
-    # Every day of the week that is NOT their rest day, PUBLIC HOLIDAYS
-    # INCLUDED. A public holiday is a working day for a casual: missing it
-    # forfeits the bonus, attending it earns doubled actuals and keeps the
-    # streak. Holiday.weekly_off is what separates the two, and reading it the
-    # other way round would pay a bonus for every public holiday in the year.
-    working = [d for d in days if d not in rest]
+    # THE REQUIRED DAYS: every day of the week that is neither their rest day
+    # nor a public holiday on their own list. Confirmed with the client
+    # (Nov 2026):
+    #   - the rest day (Sunday at Altura) is not required; working it adds
+    #     actuals and changes nothing here;
+    #   - a public holiday is EXCUSED: missing it never costs the bonus, and
+    #     working it pays actuals x the holiday multiplier and is simply not
+    #     needed for the bonus. Requiring it was the bug that cost every worker
+    #     the 19-25 Oct 2026 bonus over Mashujaa Day (20 Oct);
+    #   - days of the week before the pay month opens (19 Oct for a month
+    #     from 21 Oct) are still required: the week is judged whole;
+    #   - approved leave and Half Day are NOT present, so they still lose the
+    #     week. Leave is the open question: confirm with the client.
+    public = [d for d in off["public"] if d in days and d not in rest]
+    working = [d for d in days if d not in rest and d not in public]
     present = []
+    status = {}
     if working:
         for att in frappe.db.sql("""
             SELECT attendance_date d, status s FROM `tabAttendance`
             WHERE employee = %(e)s AND docstatus < 2
               AND attendance_date IN %(days)s
         """, {"e": employee, "days": tuple(working)}, as_dict=True):
+            status[str(att.d)] = att.s
             if att.s in PRESENT_STATUSES:
                 present.append(str(att.d))
     absent = [d for d in working if d not in present]
@@ -123,20 +134,17 @@ def week_bonus(employee, week_from, week_to, bonus_on, bonus_amt):
     elif not working:
         why = "no working days in this week to attend"
     elif absent:
-        # name the days, and say when one of them was a public holiday:
-        # "missed holiday" is the reason HR asked to see, because a worker who
-        # thought a holiday was a day off will come and ask.
-        missed_holiday = [d for d in absent if d in off["public"]]
-        why = ("no attendance on " + ", ".join(absent[:4])
+        # name the days and what attendance said, so "On Leave" or "Half Day"
+        # is visible as the reason rather than read as a missing record
+        why = ("no attendance on " + ", ".join(
+                d + (" (" + status[d] + ")" if status.get(d) else "") for d in absent[:4])
             + ("..." if len(absent) > 4 else ""))
-        if missed_holiday:
-            why = why + " (missed holiday: " + ", ".join(missed_holiday) + ")"
     else:
         bonus = bonus_amt
     return {
         "week_from": str(week_from), "week_to": str(week_to),
         "holiday_list": holiday_list, "rest": rest, "assumed": assumed,
-        "public": off["public"], "working_days": len(working),
+        "public": public, "working_days": len(working),
         "attended": len(present), "amount": bonus, "note": why,
     }
 

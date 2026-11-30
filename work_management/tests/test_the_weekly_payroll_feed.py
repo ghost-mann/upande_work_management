@@ -292,27 +292,31 @@ class TestWhatEarnsTheBonus(unittest.TestCase):
 	def setUp(self):
 		self.block = feed_block()
 
-	def test_the_working_days_are_everything_that_is_not_the_rest_day(self):
-		self.assertIn("working = [d for d in days if d not in rest]", self.block)
+	def test_the_required_days_are_neither_the_rest_day_nor_a_public_holiday(self):
+		"""Confirmed with the client (Nov 2026). Behaviour is tested on a site in
+		test_the_off_day_bonus_rule; this pins where the rule lives."""
+		self.assertIn("working = [d for d in days if d not in rest and d not in public]", self.block)
 
-	def test_a_public_holiday_is_a_working_day(self):
-		"""It is NOT subtracted with the rest day. A casual who misses a public
-		holiday forfeits; one who attends earns doubled actuals and keeps the
-		streak. Subtracting it here would pay the bonus to somebody who was
-		absent on it."""
-		at = self.block.index("working = [d for d in days if d not in rest]")
-		self.assertNotIn('off["public"]', self.block[at - 300:at + 120])
+	def test_a_public_holiday_is_excused(self):
+		"""It used to be required, and nobody marks attendance on a holiday, so
+		every worker lost the week of Mashujaa Day (20 Oct 2026). Missing one now
+		costs nothing; working one is doubled in actuals, not here."""
+		at = self.block.index("working = [d for d in days if d not in rest and d not in public]")
+		self.assertIn('off["public"]', self.block[at - 200:at])
 
 	def test_missing_any_working_day_forfeits(self):
 		self.assertIn("elif absent:", self.block)
 
-	def test_a_missed_holiday_is_named_as_such(self):
-		""""missed holiday" is the reason HR asked to see, because a worker who
-		thought a holiday was a day off will come and ask."""
-		self.assertIn("missed holiday", self.block)
+	def test_a_holiday_is_never_named_as_a_missed_day(self):
+		"""'missed holiday' was the reason text for the old rule; a holiday can no
+		longer be missed."""
+		self.assertNotIn("missed holiday", self.block)
 
-	def test_the_forfeit_names_the_days(self):
-		self.assertIn('", ".join(absent[:4])', self.block)
+	def test_the_forfeit_names_the_days_and_their_status(self):
+		"""'On Leave' and 'Half Day' lose the week too, and should read as such
+		rather than as a missing record."""
+		self.assertIn("for d in absent[:4]", self.block)
+		self.assertIn('status[d]', self.block)
 
 	def test_half_a_day_is_not_a_full_day(self):
 		"""PRESENT_STATUSES deliberately excludes Half Day: a full rest day for a
