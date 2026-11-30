@@ -538,9 +538,14 @@
           '<b>Last close request was rejected</b> on '+esc(lr.on)+'.<div style="margin-top:3px">'+esc(lr.text)+'</div></div>';
       }
       if(d.can_close_now){
-        box.innerHTML=head+'<div style="font-size:11px;color:#555;margin-bottom:8px">'+esc(pctTxt)+'. As GM you can close immediately — any open draft is finalised and the remaining target is capped.</div>'+
-          '<button type="button" class="btn solid" id="ac-close-now">Close plan now</button>';
+        // someone who may both close and request (e.g. a System Manager who is also a
+        // farm manager) gets both: close at once, or send it to the GM queue (2026-11-30)
+        box.innerHTML=head+'<div style="font-size:11px;color:#555;margin-bottom:8px">'+esc(pctTxt)+'. As GM you can close immediately — any open draft is finalised and the remaining target is capped.'+
+          (d.can_request?' Or send a close request to the GM queue — entry stays open until it is approved.':'')+'</div>'+
+          '<button type="button" class="btn solid" id="ac-close-now">Close plan now</button>'+
+          (d.can_request?' <button type="button" class="btn" id="ac-close-req">Request close</button>':'');
         el("ac-close-now").onclick=function(){ openCloseModal(true, ""); };
+        if(el("ac-close-req")) el("ac-close-req").onclick=function(){ openCloseModal(false, ""); };
       } else if(d.can_request){
         box.innerHTML=head+'<div style="font-size:11px;color:#555;margin-bottom:8px">'+esc(pctTxt)+'. Send a close request to the GM — entry stays open until they confirm.</div>'+
           '<button type="button" class="btn" id="ac-close-req">Request close</button>';
