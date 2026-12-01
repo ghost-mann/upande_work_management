@@ -2154,6 +2154,11 @@
       }
       if(c){
         h+='<section><h4>Enter the work they did</h4><div class="sub" style="margin:0 0 8px">'+esc(taskName(c.task_name))+' &middot; '+esc(c.block||"")+' &middot; '+esc(c.assignment)+'</div>'+
+          // who supervised this activity, so the clerk knows who to ask (2026-11-30)
+          (c.tl_name?'<div class="mw-tl" style="font-size:13px;margin:0 0 10px;padding:8px 10px;border-left:3px solid var(--accent,#0a7a43);background:var(--wash,#f6f6f3)">Supervised by <b>'+esc(c.tl_name)+'</b>'+
+            (c.tl_phone?' &middot; <a href="tel:'+esc(String(c.tl_phone).replace(/[^0-9+]/g,""))+'">'+esc(c.tl_phone)+'</a>':'')+
+            '<div style="font-size:12px;color:#666">Ask them what this worker did that day.</div></div>'
+            :'<div class="mw-tl" style="font-size:13px;margin:0 0 10px;color:#a06000">No team leader set on this plan.</div>')+
           '<div class="row"><input type="number" min="0" step="any" id="mw-qty" style="width:110px" aria-label="Quantity"> '+esc(c.uom||"")+
           ' <button type="button" class="btn good" id="mw-send" data-asg="'+esc(c.assignment)+'">Send for approval</button></div><div class="mw-msg" id="mw-pn-msg" hidden></div></section>';
       } else {

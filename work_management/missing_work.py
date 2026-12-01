@@ -175,6 +175,27 @@ def task_worker_sql():
 	return "(" + (" OR ".join(conds) if conds else "e.employment_type = 'Task Worker'") + ")"
 
 
+def leader_contacts(keys):
+	"""Team leader key (a login, or an Employee ID for a leader without one) ->
+	{"name", "phone"}. The phone is the Employee's cell number; "" when unknown."""
+	keys = [k for k in set(keys or []) if k]
+	out = {}
+	if not keys:
+		return out
+	for r in frappe.db.sql("""SELECT name, user_id, employee_name, IFNULL(cell_number, '') phone FROM `tabEmployee`
+			WHERE (user_id IN %(k)s OR name IN %(k)s) AND status = 'Active'""", {"k": tuple(keys)}, as_dict=True):
+		for k in (r.user_id, r.name):
+			if k in keys and k not in out:
+				out[k] = {"name": r.employee_name or k, "phone": r.phone or ""}
+	rest = [k for k in keys if k not in out]
+	if rest:
+		for name, full in frappe.db.sql("SELECT name, full_name FROM `tabUser` WHERE name IN %s", (tuple(rest),)):
+			out[name] = {"name": full or name, "phone": ""}
+	for k in keys:
+		out.setdefault(k, {"name": k, "phone": ""})
+	return out
+
+
 def load(farms, from_date, to_date):
 	"""Everything the rules need for from_date..to_date, in a fixed number of
 	queries: task workers, presence, attendance, leave, holidays, work recorded
@@ -245,6 +266,12 @@ def load(farms, from_date, to_date):
 		AND a.from_date <= %(t)s AND a.to_date >= %(f)s
 		AND EXISTS (SELECT 1 FROM `tabWork Assignment Employee` w2 WHERE w2.parent = a.name
 			AND IFNULL(w2.status, 'Active') != 'Left')""" + closed_sql, dict(args, s=CREW_STATES), as_dict=True)
+	# who supervised each crew, so a missing day says who to ask (2026-11-30)
+	tl = leader_contacts([r.team_leader for r in crew_rows])
+	for r in crew_rows:
+		c = tl.get(r.team_leader) or {}
+		r["tl_name"] = c.get("name") or ""
+		r["tl_phone"] = c.get("phone") or ""
 	crews = crew_days([dict(r) for r in crew_rows if r.start and r.end and r.start <= r.end], f, t)
 	excuses = {}
 	for r in frappe.db.sql("""
@@ -929,7 +956,9 @@ def render_email(rows, all_farms, url):
 		for r in sorted([r for r in rows if r["farm"] == f], key=lambda x: (x["day"], x["crews"][0]["assignment"]
 				if x["crews"] else "~", x.get("employee_name") or x["employee"])):
 			c = r["crews"][0] if r["crews"] else None
-			crew = (esc(c["task_name"] or "") + " &middot; " + esc(c["block"] or "") + " (" + esc(c["assignment"]) + ")"
+			crew = (esc(c["task_name"] or "") + " &middot; " + esc(c["block"] or "") + " (" + esc(c["assignment"]) + ")" +
+				(" &middot; supervised by " + esc(c.get("tl_name") or "") +
+					(" " + esc(c.get("tl_phone")) if c.get("tl_phone") else "") if c.get("tl_name") else "")
 				if c else "<i>not on any crew</i>")
 			h.append("<tr><td>" + esc(r["day"]) + "</td><td>" + esc(r.get("employee_name") or r["employee"]) +
 				" (" + esc(r["employee"]) + ")</td><td>" + crew + "</td></tr>")
