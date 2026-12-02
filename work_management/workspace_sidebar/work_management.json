@@ -304,6 +304,19 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "users",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Crew groups",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link",
+   "link_to": "Work Crew Group"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
    "icon": "list-todo",
    "indent": 0,
    "keep_closed": 0,

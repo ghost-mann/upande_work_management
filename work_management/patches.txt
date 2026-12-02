@@ -59,4 +59,8 @@ work_management.patches.v1_0.seed_the_day_guard_settings
 # once and insert-if-missing; a role the site lacks is skipped. Above the
 # rescue patch, which must stay last.
 work_management.patches.v1_0.grant_feed_payroll_to_hr_roles
+# Greenhouse crews: Employee crew fields, the four seeded crew groups, and the
+# desk-made greenhouse values copied across (insert-only). After the doctype
+# sync (it needs Work Crew Group); above the rescue patch, which stays last.
+work_management.patches.v1_0.add_greenhouse_crews
 work_management.patches.v1_0.rescue_documents_in_renamed_states

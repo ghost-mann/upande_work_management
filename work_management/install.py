@@ -123,6 +123,19 @@ CORE_CUSTOM_FIELDS = [
 	("Employee", "custom_basic_pay_week", "Basic Pay — week fed", "Data", None,
 		"custom_basic_pay", {"read_only": 1, "description": "The pay week the "
 			"figure above covers, as from → to. Re-feeding the same week is a no-op."}),
+	# Greenhouse crews (work_management/crew.py): which plans' Assigner lists a task
+	# worker appears on first. Named apart from the desk-made custom_greenhouse /
+	# custom_greenhouses some sites already have, which crew.migrate_old_greenhouses
+	# copies from and never touches. The Employee form shows both to task workers
+	# only (public/js/employee_crew.js).
+	("Employee", "custom_crew_group", "Crew group", "Link", "Work Crew Group", "custom_farm",
+		{"description": "A cross-greenhouse group (Fertigation, General Maintenance, "
+			"Spraying and Scouting) shows on plans for every greenhouse below, or for all "
+			"greenhouses when none is set."}),
+	("Employee", "custom_crew_greenhouses", "Greenhouses", "Table MultiSelect", "Work Crew Greenhouse",
+		"custom_crew_group",
+		{"description": "The greenhouse(s) this worker belongs to. The Assigner lists them "
+			"first on plans for these greenhouses."}),
 ]
 
 
@@ -228,6 +241,9 @@ def drop_shadowing_custom_fields():
 def after_install():
 	create_core_custom_fields()
 	drop_stale_link_options()
+	from work_management import crew
+
+	crew.seed_groups()
 	seed_approvals()
 	sync_desk_surfaces()
 	drop_shadowing_custom_fields()

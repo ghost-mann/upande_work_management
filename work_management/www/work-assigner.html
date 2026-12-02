@@ -36,6 +36,12 @@
 #wap .kpi .u{font-size:10.5px;color:var(--mute);margin-top:3px}
 #wap .kpi.warn .v{color:var(--amber)}
 #wap .empicker{border:1px solid var(--line);border-radius:var(--r);max-height:340px;overflow-y:auto;margin-top:6px;background:#fff}
+/* greenhouse crews: the picker's groups and the Show all switch */
+:is(#wap,#wa-subdialog) .crewbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;margin-bottom:8px;border:1px solid var(--line,#e5e5e5);border-radius:10px;font-size:11.5px}
+:is(#wap,#wa-subdialog) .crewmute{color:#8a8780}
+:is(#wap,#wa-subdialog) .crewtoggle{display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-weight:600}
+:is(#wap,#wa-subdialog) .crewwarn{padding:7px 12px;margin-bottom:8px;border-radius:10px;background:#fff7ed;border:1px solid #fed7aa;color:#7c2d12;font-size:11.5px}
+#wap .crewh{padding:8px 12px 4px;font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:#94a3b8;font-weight:700;border-bottom:1px solid var(--faint)}
 #wap .emrow{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--faint);cursor:pointer;transition:background .1s}
 #wap .emrow:last-child{border-bottom:none}
 #wap .emrow:hover{background:var(--wash)}

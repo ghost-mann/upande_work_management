@@ -11,7 +11,7 @@ import json
 
 import frappe
 
-from work_management import bulk, chain, notify, presence, self_approval, stage_pills
+from work_management import bulk, chain, crew, notify, presence, self_approval, stage_pills
 from work_management.api.config import chain_states, get_config, sql_in
 
 
@@ -585,6 +585,19 @@ def wm_assigner(**kwargs):
                 e["allocated_farm"] = al["farm"]
             else:
                 e["allocated_elsewhere"] = 0
+        # GREENHOUSE CREWS (work_management/crew.py). Every worker is still
+        # returned, with every flag above exactly as it was; each is tagged with
+        # the picker group it belongs in for THIS plan's greenhouse -- this
+        # greenhouse, a cross-greenhouse crew, another greenhouse, unplaced, or
+        # not a task worker -- and the screen shows the first two by default and
+        # the rest behind "Show all workers". Nothing is refused on the strength
+        # of it: a supervisor covering from another greenhouse still can.
+        crew_tw = {}
+        if emps:
+            for r in frappe.db.sql("SELECT e.name FROM `tabEmployee` e WHERE e.name IN %(n)s AND " + TW_MATCH,
+                                   {"n": tuple([x.name for x in emps])}, as_dict=True):
+                crew_tw[r.name] = 1
+        out["crew"] = crew.annotate(emps, crew.blocks_of_planner(frappe.form_dict.get("planner")), crew_tw)
         out["employees"] = emps
         # WHETHER A BUSY WORKER MAY BE PICKED. The rows above are tagged
         # `allocated_elsewhere` and the screen makes those non-selectable, which is
@@ -1233,6 +1246,29 @@ def wm_assigner(**kwargs):
                 tagged["allocated_task"] = busy["task"]
                 tagged["allocated_farm"] = busy["farm"]
                 add_cands.append(tagged)
+        # GREENHOUSE CREWS: the same tags the assign picker carries, for the
+        # assignment's own plan. Both pools are task workers already (TW_MATCH);
+        # the dialog shows this greenhouse and the cross-greenhouse crews first
+        # and the rest behind "Show all workers". The pools themselves -- and so
+        # what swap and add will accept -- are unchanged.
+        crew_plan = frappe.db.get_value("Work Management Assigner", nm, "planner_request")
+        crew_blocks = crew.blocks_of_planner(crew_plan)
+        if not crew_blocks:
+            crew_bs = frappe.db.get_value("Work Management Assigner", nm, "block_section")
+            crew_blocks = [crew_bs] if crew_bs else []
+        # one tagged copy per worker, shared by both pools so they agree
+        crew_by = {}
+        for c in add_cands + cands:
+            if c["name"] not in crew_by:
+                crew_by[c["name"]] = dict(c)
+        crew_tw = {}
+        for k in crew_by:
+            crew_tw[k] = 1
+        out["crew"] = crew.annotate(list(crew_by.values()), crew_blocks, crew_tw)
+        cands = [dict(c, **{k: crew_by[c["name"]][k] for k in ("crew_bucket", "crew_group", "crew_greenhouses")})
+                 for c in cands]
+        add_cands = [dict(c, **{k: crew_by[c["name"]][k] for k in ("crew_bucket", "crew_group", "crew_greenhouses")})
+                     for c in add_cands]
         out["candidates"] = cands
         out["add_candidates"] = add_cands
         # The screen no longer has to remember a flag it read during some earlier

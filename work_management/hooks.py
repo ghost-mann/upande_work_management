@@ -103,6 +103,10 @@ scheduler_events = {
 	],
 }
 
+# The Employee form: the crew fields show to task workers only, and the
+# Greenhouses picker offers the farm's greenhouses and blocks (crew.py).
+doctype_js = {"Employee": "public/js/employee_crew.js"}
+
 after_install = "work_management.install.after_install"
 before_install = "work_management.install.before_install"
 

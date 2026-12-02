@@ -462,8 +462,9 @@
   function loadEmployees(farm){
     var pd=ST.planDetail||{};
     ST.curFarm=farm;
-    call({action:"a_employees",farm:farm,from_date:pd.from_date,to_date:pd.to_date,exclude_assignment:(ST.editingAsg||"")}).then(function(d){
+    call({action:"a_employees",farm:farm,planner:(pd.name||""),from_date:pd.from_date,to_date:pd.to_date,exclude_assignment:(ST.editingAsg||"")}).then(function(d){
       ST.employees=d.employees||[];
+      ST.crew=d.crew||{};
       ST._empAll=d.employees||[];
       ST._empSplitOk=!!d.allow_split_day;
       ST.scanInfo=d.scan_info||{};
@@ -479,12 +480,22 @@
     var q=(el("a-emfilter").value||"").toLowerCase();
     var box=el("a-empicker");
     var si=ST.scanInfo||{};
+    var crewOn=crewFiltering();
     var list=ST.employees.filter(function(e){
       if(ST.onlyIn && ST.showToday && !e.present_today) return false;
+      if(crewOn && !ST.showAllWorkers && !crewShownByDefault(e)) return false;
       if(!q) return true;
       return ((e.employee_name||"")+" "+(e.designation||"")+" "+(e.name||"")).toLowerCase().indexOf(q)>=0;
     });
-    var h="";
+    // GREENHOUSE CREWS: this greenhouse first, then the cross-greenhouse crews,
+    // then (behind "Show all workers") everybody else. Within a group the
+    // server's A-Z order is kept.
+    if(crewOn){
+      list=list.map(function(e,i){ return {e:e,i:i}; }).sort(function(a,b){
+        return (CREW_ORDER[a.e.crew_bucket]||0)-(CREW_ORDER[b.e.crew_bucket]||0) || a.i-b.i;
+      }).map(function(x){ return x.e; });
+    }
+    var h=crewBar();
     // ── PRESENCE BAR: the scans for the WINDOW'S OWN DAYS ──
     // ...but only when the endpoint actually read them. With the setting off it
     // runs none of the three presence queries, so present_count is 0 because
@@ -505,7 +516,12 @@
       '<label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-weight:600"><input type="checkbox" id="a-onlyin"'+(ST.onlyIn?" checked":"")+'> Only workers who are in</label>'+
       '<a href="#" id="a-rescan" style="font-weight:600">Refresh scans</a></div>';
     if(!list.length){ box.innerHTML=h+'<div class="empty">No matching workers'+(ST.onlyIn?' — nobody in this filter was seen on site '+esc(presDayWord(si)):'')+'.</div>'; wireScanBar(box); return; }
+    var lastBucket=null;
     list.forEach(function(e){
+      if(crewOn && e.crew_bucket!==lastBucket){
+        lastBucket=e.crew_bucket;
+        h+='<div class="crewh">'+esc(CREW_LABEL[lastBucket]||"Workers")+'</div>';
+      }
       var on=ST.picked[e.name]?" on":"";
       var offbadge = (e.off_days>0) ? ' <span class="offb">'+e.off_days+' off</span>' : '';
       var aw=attReasons(e);
@@ -554,6 +570,7 @@
     });
     box.innerHTML=h;
     wireScanBar(box);
+    wireCrewBar(box, renderEmployees);
     box.querySelectorAll(".emrow").forEach(function(row){
       // Busy elsewhere is non-selectable only while a shared day is a fault. With
       // the split-day switch on it is a plan, and refusing to select these rows
@@ -586,6 +603,39 @@
         var cb=row.querySelector("input"); if(cb) cb.checked=ST.picked[id];
         refreshCounts();
       };
+    });
+  }
+
+  // ── GREENHOUSE CREWS (work_management/crew.py) ──
+  // The server tags every worker with the group they fall in for this plan's
+  // greenhouse. By default the picker shows this greenhouse and the
+  // cross-greenhouse crews; "Show all workers" brings back everyone, so a
+  // supervisor can still cover from another greenhouse. Nothing is refused on
+  // the strength of it, and busy / split-day / attendance rules are unchanged.
+  var CREW_ORDER={this:0, cross:1, other:2, unassigned:3, staff:4};
+  var CREW_LABEL={this:"This greenhouse", cross:"Cross-greenhouse crews", other:"Other greenhouses",
+    unassigned:"No greenhouse or crew group", staff:"Not task workers"};
+  function crewFiltering(){ return !!(ST.crew && ST.crew.crew_filter); }
+  function crewShownByDefault(e){ return e.crew_bucket==="this" || e.crew_bucket==="cross"; }
+  function crewBar(crew){
+    crew=crew||ST.crew||{};
+    if(!crew.crew_filter) return "";
+    var gh=(crew.greenhouses||[]).join(", ");
+    var hidden=0; (crew.counts?Object.keys(crew.counts):[]).forEach(function(k){ if(k!=="this"&&k!=="cross") hidden+=crew.counts[k]; });
+    var h='<div class="crewbar"><span>Showing <b>'+esc(gh||"this greenhouse")+'</b> workers and cross-greenhouse crews'+
+      (hidden&&!ST.showAllWorkers?' <span class="crewmute">· '+hidden+' more behind “Show all”</span>':'')+'</span>'+
+      '<span style="flex:1"></span>'+
+      '<label class="crewtoggle"><input type="checkbox" class="crew-showall"'+(ST.showAllWorkers?" checked":"")+'> Show all workers</label></div>';
+    if(crew.unassigned_count){
+      h+='<div class="crewwarn">'+crew.unassigned_count+' task worker'+(crew.unassigned_count===1?' has':'s have')+
+        ' no greenhouse or crew group, so they show only under “Show all”. '+
+        'Set <b>Crew group</b> and <b>Greenhouses</b> on the Employee record.</div>';
+    }
+    return h;
+  }
+  function wireCrewBar(box, repaint){
+    box.querySelectorAll(".crew-showall").forEach(function(cb){
+      cb.onchange=function(){ ST.showAllWorkers=!!cb.checked; repaint(); };
     });
   }
 
@@ -740,8 +790,9 @@
           '<div class="dl"><span class="k">Planned cost</span><span class="v big">KES '+fmt(p.total_cost)+'</span></div>';
         el("a-farmlabel").textContent="· "+p.farm;
         el("o-plan").textContent=fmt(p.people_per_day);
-        call({action:"a_employees",farm:p.farm}).then(function(ed){
+        call({action:"a_employees",farm:p.farm,planner:(p.name||a.planner_request||"")}).then(function(ed){
           ST.employees=ed.employees||[];
+          ST.crew=ed.crew||{};
           ST._empAll=ed.employees||[];
           ST._empSplitOk=!!ed.allow_split_day;
           el("a-emfilter").disabled=false;
@@ -861,11 +912,27 @@
         // flag is on. The payload carries the flag too, so this dialog no longer
         // depends on state some earlier flow happened to leave behind.
         ST._empSplitOk=!!cd.allow_split_day;
-        showSubDialog(a, actives, cd.candidates||[], cd.add_candidates||cd.candidates||[]);
+        showSubDialog(a, actives, cd.candidates||[], cd.add_candidates||cd.candidates||[], cd.crew||{});
       });
     });
   }
-  function showSubDialog(a, actives, cands, addCands){
+  // Manage crew's two pickers, grouped like the assign picker: this greenhouse
+  // and cross-greenhouse crews by default, everyone else behind "Show all
+  // workers". The pools are the server's and are not narrowed beyond that.
+  function crewOptions(list, crew, fmtOne){
+    var on=!!(crew && crew.crew_filter);
+    if(!on) return list.map(fmtOne).join("");
+    var groups={};
+    list.forEach(function(c){
+      var b=c.crew_bucket||"other";
+      if(!ST.showAllWorkers && b!=="this" && b!=="cross") return;
+      (groups[b]=groups[b]||[]).push(c);
+    });
+    return Object.keys(groups).sort(function(x,y){ return (CREW_ORDER[x]||0)-(CREW_ORDER[y]||0); }).map(function(b){
+      return '<optgroup label="'+esc(CREW_LABEL[b]||b)+'">'+groups[b].map(fmtOne).join("")+'</optgroup>';
+    }).join("");
+  }
+  function showSubDialog(a, actives, cands, addCands, crew){
     var ov=el("wa-subdialog");
     var uom=a.uom||"";
     var pct = a.target_qty>0 ? (a.fulfilled_qty/a.target_qty*100) : 0;
@@ -928,7 +995,8 @@
         releasePanel+
       '</div>';
     var outOpts=actives.map(function(w){ return '<option value="'+esc(w.employee)+'">'+esc(w.employee_name||w.employee)+' · '+fmt(w.days_worked)+'d, KES '+fmt(w.pay_to_date)+'</option>'; }).join("");
-    var repOpts=cands.map(function(c){ return '<option value="'+esc(c.name)+'">'+esc(c.employee_name||c.name)+'</option>'; }).join("");
+    var repOne=function(c){ return '<option value="'+esc(c.name)+'">'+esc(c.employee_name||c.name)+'</option>'; };
+    var repOpts=crewOptions(cands, crew, repOne);
     // Add offers the same candidates, plus -- where a split day is allowed --
     // the ones already assigned elsewhere, tagged so the picker is honest about
     // it. Hiding them would hide exactly the people the switch permits.
@@ -940,14 +1008,16 @@
     var addPool = addCands || cands;
     var onRoster = {};
     (a.workers||[]).forEach(function(w){ onRoster[w.employee]=1; });
-    var addOpts = addPool.filter(function(c){ return !onRoster[c.name]; })
-      .map(function(c){
+    var addList = addPool.filter(function(c){ return !onRoster[c.name]; });
+    var addOne = function(c){
         var tag = c.allocated_elsewhere ? (' \u00b7 also on '+(c.allocated_task||c.allocated_asg||'another task')) : '';
         return '<option value="'+esc(c.name)+'">'+esc(c.employee_name||c.name)+esc(tag)+'</option>';
-      }).join("");
+      };
+    var addOpts = crewOptions(addList, crew, addOne);
     var right =
       '<div class="sub-col sub-right">'+
         '<div class="sub-h">Substitute a worker</div>'+
+        crewBar(crew)+
         '<label>Worker leaving</label>'+
         '<select id="sub-out">'+(outOpts||'<option value="">— none active —</option>')+'</select>'+
         '<label>Their last day worked</label>'+
@@ -979,6 +1049,13 @@
     var close=function(){ ov.classList.remove("open"); ov.style.display="none"; ov.innerHTML=""; document.body.style.overflow=""; };
     el("sub-close").onclick=close;
     el("sub-cancel").onclick=close;
+    // "Show all workers" refills both pickers in place; nothing else moves
+    wireCrewBar(ov, function(){
+      ov.querySelectorAll(".crew-showall").forEach(function(cb){ cb.checked=!!ST.showAllWorkers; });
+      var rep=el("sub-rep"), add=el("add-emp");
+      if(rep) rep.innerHTML=crewOptions(cands, crew, repOne)||'<option value="">— none available —</option>';
+      if(add) add.innerHTML='<option value="">\u2014 pick a worker \u2014</option>'+crewOptions(addList, crew, addOne);
+    });
     el("sub-confirm").onclick=function(){
       var outgoing=el("sub-out").value, replacement=el("sub-rep").value;
       var leftd=el("sub-leftdate").value, startd=el("sub-startdate").value;
