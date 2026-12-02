@@ -2191,7 +2191,7 @@
             if(c.work!=null) cls+=" m-w";
             if(c.flag) cls+=" m-flag"; else if(c.conf) cls+=" m-conf";
             else if(PP.show==="idle" && c.work==null && (code==="P"||code==="HD")) cls+=" m-idle";
-            var tip=d.days[i]+": "+({P:"present",HD:"half day",A:"absent",L:"leave",O:"off day","?":"no scan or attendance","":"—"}[code]||code)+
+            var tip=d.days[i]+": "+(c.not_employed?"not employed (before joining / after leaving)":({P:"present",HD:"half day",A:"absent",L:"leave",O:"off day","?":"no scan or attendance","":"—"}[code]||code))+
               (c["in"]?" · in "+c["in"]:"")+(c.out?" out "+c.out:"")+(c.leave?" · "+c.leave:"")+
               (c.work!=null?" · work: "+(c.tasks||"")+" KES "+fmt(c.work)+(c.pending?" (in approval)":""):"")+(c.conf?" · confirmed present by "+c.conf:"");
             return '<td class="'+cls+'" title="'+esc(tip)+'">'+PP_CODE[code]+'</td>';

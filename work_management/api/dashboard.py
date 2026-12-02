@@ -5241,7 +5241,8 @@ def wm_dashboard(**kwargs):
         pb_cat = "e.custom_category" if frappe.get_meta("Employee").get_field("custom_category") else "''"
         pb_emps = frappe.db.sql("""
             SELECT e.name emp, e.employee_name name, TRIM(e.custom_farm) farm, e.designation, e.employment_type etype,
-                   """ + pb_cat + """ cat, e.holiday_list hl,
+                   """ + pb_cat + """ cat, e.holiday_list hl, e.company co,
+                   e.date_of_joining doj, e.relieving_date rel,
                    CASE WHEN """ + pb_tw_sql + """ THEN 1 ELSE 0 END tw
             FROM `tabEmployee` e
             WHERE e.status = 'Active' AND TRIM(IFNULL(e.custom_farm, '')) IN %s
@@ -5348,7 +5349,8 @@ def wm_dashboard(**kwargs):
             am_listed = {e.emp: 1 for e in am_emps}
             for e in frappe.db.sql("""
                 SELECT e.name emp, e.employee_name name, TRIM(e.custom_farm) farm, e.designation, e.employment_type etype,
-                       """ + pb_cat + """ cat, e.holiday_list hl,
+                       """ + pb_cat + """ cat, e.holiday_list hl, e.company co,
+                       e.date_of_joining doj, e.relieving_date rel,
                        CASE WHEN """ + pb_tw_sql + """ THEN 1 ELSE 0 END tw
                 FROM `tabEmployee` e
                 WHERE e.status != 'Active' AND TRIM(IFNULL(e.custom_farm, '')) IN %(farms)s
@@ -5387,6 +5389,14 @@ def wm_dashboard(**kwargs):
                 for dd in am_days:
                     if str(r.from_date) <= dd <= str(r.to_date):
                         am_cells.setdefault(r.employee + "|" + dd, {})["leave"] = r.leave_type or "Leave"
+            # An employee with no holiday list of their own keeps the company's (as HRMS
+            # does), so their Sundays read O, not ? (2026-12-02: new joiners at Endebess).
+            am_co_hl = {}
+            for e in am_emps:
+                if not e.hl and e.co and e.co not in am_co_hl:
+                    am_co_hl[e.co] = frappe.db.get_value("Company", e.co, "default_holiday_list") or ""
+            for e in am_emps:
+                e.hl = e.hl or am_co_hl.get(e.co) or None
             am_hl = list({e.hl for e in am_emps if e.hl})
             am_off = {}
             if am_hl:
@@ -5417,6 +5427,28 @@ def wm_dashboard(**kwargs):
                     c["conf"] = r.conf
                 if not frappe.utils.cint(r.all_conf):
                     c["pending"] = 1
+            # DAY CODE (2026-12-02)
+            def am_day_code(c, hl, doj, rel, dd, today, off):
+                """One attendance-sheet letter. Evidence first (scan, attendance, leave).
+                A day before joining or after leaving, with no work on it, is blank: the
+                person was not employed, so there is nothing to record. Then the
+                holiday list (O), future days (blank), and ? when nothing is known."""
+                if c.get("in") or c.get("att") in ("Present", "Work From Home"):
+                    return "P"
+                if c.get("att") == "Half Day":
+                    return "HD"
+                if c.get("leave") or c.get("att") == "On Leave":
+                    return "L"
+                if c.get("att") == "Absent":
+                    return "A"
+                if c.get("work") is None and ((doj and dd < doj) or (rel and dd > rel)):
+                    return ""
+                if hl and off.get(hl + "|" + dd):
+                    return "O"
+                if dd > today:
+                    return ""
+                return "?"
+            # -- end day code --
             am_rows = []
             for e in am_emps:
                 cells = []
@@ -5424,20 +5456,9 @@ def wm_dashboard(**kwargs):
                        "pending": 0.0, "worked_no_presence": 0, "present_no_work": 0}
                 for dd in am_days:
                     c = am_cells.get(e.emp + "|" + dd) or {}
-                    if c.get("in") or c.get("att") in ("Present", "Work From Home"):
-                        code = "P"
-                    elif c.get("att") == "Half Day":
-                        code = "HD"
-                    elif c.get("leave") or c.get("att") == "On Leave":
-                        code = "L"
-                    elif c.get("att") == "Absent":
-                        code = "A"
-                    elif e.hl and am_off.get(e.hl + "|" + dd):
-                        code = "O"
-                    elif dd > am_today:
-                        code = ""
-                    else:
-                        code = "?"
+                    code = am_day_code(c, e.hl, str(e.doj or ""), str(e.rel or ""), dd, am_today, am_off)
+                    if code == "" and dd <= am_today:
+                        c["not_employed"] = 1
                     c["c"] = code
                     if code in ("P", "HD"):
                         tot["present"] = tot["present"] + 1
