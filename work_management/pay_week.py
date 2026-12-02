@@ -145,3 +145,39 @@ def last_complete_week(today, week):
 			return found
 		day -= datetime.timedelta(days=1)
 	return None
+
+
+def employed_on(day, joined=None, relieved=None):
+	"""Was the worker on the books on `day`? Both ends inclusive; a blank end is open."""
+	day = as_date(day)
+	if joined and day < as_date(joined):
+		return False
+	if relieved and day > as_date(relieved):
+		return False
+	return True
+
+
+def required_days(days, rest, public, joined=None, relieved=None):
+	"""The days of one pay week the off-day bonus requires attendance on. Pure.
+
+	Every day of the week that is not the worker's weekly off, not a public
+	holiday on their own list, and inside their employment: from
+	`date_of_joining` to `relieving_date`, both inclusive. Days before somebody
+	joined (or after they left) are not days they could have attended, and
+	requiring them is what cost November 2026's new joiners their first bonus.
+
+	An empty answer means the week asks nothing of this worker, and the caller
+	pays no bonus for it: a bonus is earned by attending, not by default.
+	Returned as ISO strings in week order.
+	"""
+	rest = {str(d)[:10] for d in rest or []}
+	public = {str(d)[:10] for d in public or []}
+	out = []
+	for d in days:
+		key = str(d)[:10]
+		if key in rest or key in public:
+			continue
+		if not employed_on(key, joined, relieved):
+			continue
+		out.append(key)
+	return out

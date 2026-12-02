@@ -294,14 +294,20 @@ class TestWhatEarnsTheBonus(unittest.TestCase):
 
 	def test_the_required_days_are_neither_the_rest_day_nor_a_public_holiday(self):
 		"""Confirmed with the client (Nov 2026). Behaviour is tested on a site in
-		test_the_off_day_bonus_rule; this pins where the rule lives."""
-		self.assertIn("working = [d for d in days if d not in rest and d not in public]", self.block)
+		test_the_off_day_bonus_rule; this pins where the rule lives. Since Dec
+		2026 it is pay_week.required_days(), which also keeps only the days
+		between date_of_joining and relieving_date
+		(test_the_bonus_follows_employment_dates)."""
+		self.assertIn("working = pay_week.required_days(days, rest, public, joined, relieved)", self.block)
+		rule = open(os.path.join(APP, "pay_week.py")).read()
+		rule = rule[rule.index("def required_days("):]
+		self.assertIn("if key in rest or key in public:", rule)
 
 	def test_a_public_holiday_is_excused(self):
 		"""It used to be required, and nobody marks attendance on a holiday, so
 		every worker lost the week of Mashujaa Day (20 Oct 2026). Missing one now
 		costs nothing; working one is doubled in actuals, not here."""
-		at = self.block.index("working = [d for d in days if d not in rest and d not in public]")
+		at = self.block.index("working = pay_week.required_days(days, rest, public, joined, relieved)")
 		self.assertIn('off["public"]', self.block[at - 200:at])
 
 	def test_missing_any_working_day_forfeits(self):

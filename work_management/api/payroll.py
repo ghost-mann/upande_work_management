@@ -76,12 +76,15 @@ def off_days_in(holiday_list, week_from, week_to):
     return out
 
 
-def week_bonus(employee, week_from, week_to, bonus_on, bonus_amt):
+def week_bonus(employee, week_from, week_to, bonus_on, bonus_amt, joined=None, relieved=None):
     """The off-day bonus for one worker over one pay week, and why.
 
     Lifted out of feed_preview() unchanged, so a pay MONTH can ask it once per
     pay week closing inside it -- the bonus is a weekly rule ("work every other
     day of the week, and the rest day is paid") whatever the pay frequency.
+
+    `joined` / `relieved` are the worker's date_of_joining and relieving_date.
+    Only days inside them are required (pay_week.required_days).
     """
     days = [str(d) for d in pay_week.days_in(week_from, week_to)]
 
@@ -110,10 +113,17 @@ def week_bonus(employee, week_from, week_to, bonus_on, bonus_amt):
     #     the 19-25 Oct 2026 bonus over Mashujaa Day (20 Oct);
     #   - days of the week before the pay month opens (19 Oct for a month
     #     from 21 Oct) are still required: the week is judged whole;
+    #   - but only days the worker was EMPLOYED: from date_of_joining to
+    #     relieving_date, both inclusive (Dec 2026). Requiring the days before
+    #     somebody joined cost ~13 November 2026 joiners their first bonus. A
+    #     week with no employed working day pays nothing;
     #   - approved leave and Half Day are NOT present, so they still lose the
     #     week. Leave is the open question: confirm with the client.
     public = [d for d in off["public"] if d in days and d not in rest]
-    working = [d for d in days if d not in rest and d not in public]
+    working = pay_week.required_days(days, rest, public, joined, relieved)
+    # the week's working days the worker was not yet (or no longer) employed on,
+    # so the panel can say why a short week asked for fewer days
+    unemployed = [d for d in days if d not in rest and d not in public and d not in working]
     present = []
     status = {}
     if working:
@@ -132,7 +142,8 @@ def week_bonus(employee, week_from, week_to, bonus_on, bonus_amt):
     if not bonus_on:
         why = "off-day bonus is switched off in Settings"
     elif not working:
-        why = "no working days in this week to attend"
+        why = ("not employed on any working day of this week" + employment_note(joined, relieved)
+               if unemployed else "no working days in this week to attend")
     elif absent:
         # name the days and what attendance said, so "On Leave" or "Half Day"
         # is visible as the reason rather than read as a missing record
@@ -145,8 +156,19 @@ def week_bonus(employee, week_from, week_to, bonus_on, bonus_amt):
         "week_from": str(week_from), "week_to": str(week_to),
         "holiday_list": holiday_list, "rest": rest, "assumed": assumed,
         "public": public, "working_days": len(working),
+        "not_employed": unemployed,
         "attended": len(present), "amount": bonus, "note": why,
     }
+
+
+def employment_note(joined, relieved):
+    """" (joined 2026-11-11)" / " (relieved 2026-11-04)" / both / ""."""
+    parts = []
+    if joined:
+        parts.append("joined " + str(joined)[:10])
+    if relieved:
+        parts.append("relieved " + str(relieved)[:10])
+    return (" (" + ", ".join(parts) + ")") if parts else ""
 
 
 def fed_runs_covering(employee, week_from, week_to):
@@ -159,7 +181,8 @@ def fed_runs_covering(employee, week_from, week_to):
     """, {"e": employee, "k": FEED_KIND, "a": week_from, "b": week_to}, pluck=True)
 
 
-def month_bonus(employee, month_from, month_to, shape, today, bonus_on, bonus_amt):
+def month_bonus(employee, month_from, month_to, shape, today, bonus_on, bonus_amt,
+                joined=None, relieved=None):
     """The off-day bonus over a pay month: one per pay week that closes in it.
 
     A PAY RULE, CONFIRM WITH THE CLIENT. Each pay week belongs to the month its
@@ -182,7 +205,8 @@ def month_bonus(employee, month_from, month_to, shape, today, bonus_on, bonus_am
                           "note": "week has not closed yet",
                           "rest": [], "assumed": 0, "public": []})
         else:
-            weeks.append(week_bonus(employee, week_from, week_to, bonus_on, bonus_amt))
+            weeks.append(week_bonus(employee, week_from, week_to, bonus_on, bonus_amt,
+                                    joined, relieved))
     return weeks
 
 
@@ -327,9 +351,11 @@ def feed_preview(week_from=None, week_to=None, farm=None, employee=None):
         # that no weekly feed has paid already. Each week's verdict is kept, so
         # the run can record it (Work Payment Bonus Week) and payroll can see it.
         if monthly:
-            weeks = month_bonus(earned.employee, week_a, week_b, shape, today, bonus_on, bonus_amt)
+            weeks = month_bonus(earned.employee, week_a, week_b, shape, today, bonus_on, bonus_amt,
+                                emp.get("date_of_joining"), emp.get("relieving_date"))
         else:
-            weeks = [week_bonus(earned.employee, week_a, week_b, bonus_on, bonus_amt)]
+            weeks = [week_bonus(earned.employee, week_a, week_b, bonus_on, bonus_amt,
+                                emp.get("date_of_joining"), emp.get("relieving_date"))]
         bonus = frappe.utils.flt(sum(frappe.utils.flt(w["amount"]) for w in weeks), 2)
         if monthly:
             forfeits = [w["week_from"] + " \u2192 " + w["week_to"] + ": " + w["note"]
