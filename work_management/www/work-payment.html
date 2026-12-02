@@ -79,6 +79,13 @@
 #wpay tbody tr.notpay{color:var(--mute)}
 #wpay tbody tr.notpay td:first-child{color:var(--mute)}
 #wpay tfoot td{padding:10px;border-top:1px solid var(--line);font-weight:700;font-size:12px;background:#fff;position:sticky;bottom:0}
+/* Payroll tab: the bonus reason wraps inside its cell, so a row reads whole
+   without scrolling sideways. Every other cell keeps nowrap; the table scrolls
+   inside its own box (never the page) if a narrow screen still cannot fit it. */
+#wpay .fw-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+#wpay td.fw-bonus{white-space:normal;min-width:170px;max-width:320px;vertical-align:top}
+#wpay td.fw-bonus .hint{white-space:normal;overflow-wrap:anywhere;line-height:1.35;margin-top:2px}
+@media(max-width:760px){ #wpay td.fw-bonus{min-width:140px;max-width:220px} }
 #wpay .rowlink{cursor:pointer;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:2px}
 #wpay .rowlink:hover{text-decoration-color:var(--pay);color:var(--pay)}
 #wpay input[type=checkbox]{width:15px;height:15px;accent-color:var(--pay);cursor:pointer}

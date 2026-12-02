@@ -376,7 +376,10 @@
     rows.sort(function(a,b){
       var oa=order[a.pay_status]!=null?order[a.pay_status]:0, ob=order[b.pay_status]!=null?order[b.pay_status]:0;
       if(oa!==ob) return oa-ob;
-      return (b.unpaid_amt||b.owed||0)-(a.unpaid_amt||a.owed||0);
+      // A→Z by name inside each status group (Unpaid, Sent, Paid): a clerk
+      // looks people up by name, and an amount-ordered list reshuffles every
+      // time a figure moves.
+      return String(a.emp_name||a.emp||"").localeCompare(String(b.emp_name||b.emp||""), undefined, {sensitivity:"base"});
     });
     var h='<div class="filters" style="margin-bottom:10px;padding:8px 14px;gap:8px"><span class="hint" id="pw-count">'+
       fmt(rows.length)+' of '+fmt((ST.workers||[]).length)+' workers</span>'+
@@ -876,19 +879,40 @@
          (d.already_fed.length===1?'':'s')+' already fed for '+esc(d.period_label||d.week_stamp||"")+'</b>'+
          ' — re-feeding the same '+esc(w)+' does nothing, by design.</div>';
     }
-    h+='<table><thead><tr><th>Worker</th><th class="n">Actuals</th>'+
+    // A→Z by name, workers this feed writes first and the greyed skipped ones
+    // after, so the footer total still sits under the rows it adds up. The search
+    // box repaints only the table below it, so typing never loses focus.
+    var byName=function(a,b){ return String(a.employee_name||a.employee||"").localeCompare(String(b.employee_name||b.employee||""), undefined, {sensitivity:"base"}); };
+    var ordered=rows.slice().sort(byName).concat(skipped.slice().sort(byName));
+    h+='<div class="filters" style="margin-bottom:8px;padding:8px 14px;gap:8px;align-items:center">'+
+       '<label class="fl" for="fw-q" style="margin:0">Find worker</label>'+
+       '<input type="text" id="fw-q" placeholder="Name or ID&hellip;" value="'+esc(ST.feedQ||"")+'" style="min-width:200px;flex:0 1 auto">'+
+       '<span class="hint" id="fw-count"></span></div>'+
+       '<div id="fw-table" class="fw-scroll"></div>';
+    box.innerHTML=h;
+    function paintFeedTable(){
+      var q=(ST.feedQ||"").trim().toLowerCase();
+      var shown=ordered.filter(function(r){
+        return !q || ((r.employee_name||"")+" "+(r.employee||"")).toLowerCase().indexOf(q)>=0;
+      });
+      el("fw-count").textContent=fmt(shown.length)+" of "+fmt(ordered.length)+" workers";
+      el("fw-table").innerHTML=feedTableHtml(shown);
+    }
+    function feedTableHtml(list){
+    var h='<table><thead><tr><th>Worker</th><th class="n">Actuals</th>'+
        '<th class="n" title="Distinct dates with paid work in the '+esc(w)+'">Days worked</th>'+
        '<th>Off day</th><th>Bonus</th>'+
        (monthly?'<th class="n">Already paid weekly</th>':'')+
        '<th class="n" title="Actuals + Bonus: the figure written to Employee.custom_basic_pay">Total basic</th></tr></thead><tbody>';
-    rows.concat(skipped).forEach(function(r){
+    if(!list.length) h+='<tr><td colspan="'+(monthly?7:6)+'" class="hint">No worker matches this search.</td></tr>';
+    list.forEach(function(r){
       h+='<tr'+(r.skipped?' style="opacity:.55"':'')+'><td><b>'+esc(r.employee_name)+'</b>'+
          '<div class="hint">'+esc(r.employee)+(r.was_week?(' · last fed '+esc(r.was_week)):'')+'</div>'+
          (r.skipped?'<div><span class="tag">'+esc(r.skipped)+'</span></div>':'')+'</td>'+
          '<td class="n">'+money(r.actuals)+'</td><td class="n">'+fmt(r.days_worked)+'</td>'+
          '<td>'+esc(r.off_day||"—")+(r.off_day_assumed?' <span class="tag">assumed</span>':'')+
          (r.public_holidays?'<div class="hint">holiday: '+esc(r.public_holidays)+'</div>':'')+'</td>'+
-         '<td>'+feedReason(r)+'</td>'+
+         '<td class="fw-bonus">'+feedReason(r)+'</td>'+
          (monthly?'<td class="n">'+(r.excluded_weekly>0?money(r.excluded_weekly)+'<div class="hint">'+esc(r.excluded_runs||"")+'</div>':'—')+'</td>':'')+
          '<td class="n"><b style="font-size:13px">'+money(r.total)+'</b>'+
            (r.skipped?'<div class="hint">not in this feed</div>':'')+'</td></tr>';
@@ -898,7 +922,10 @@
        '<td>'+money(rows.reduce(function(a,r){ return a+(+r.bonus||0); },0))+'</td>'+
        (monthly?'<td></td>':'')+
        '<td class="n"><b style="font-size:13px">'+money(d.total_basic!=null?d.total_basic:d.total)+'</b></td></tr></tfoot></table>';
-    box.innerHTML=h;
+    return h;
+    }
+    paintFeedTable();
+    if(el("fw-q")) el("fw-q").oninput=function(){ ST.feedQ=this.value; paintFeedTable(); };
     wireFeed();
   }
 
@@ -2591,7 +2618,9 @@
   // bonus verdict per worker per week, which the panel shows on hover.
   function feedSheetRows(){
     var d=ST.feed||{}, monthly=(d.frequency==="Monthly");
-    var out=(d.rows||[]).concat(d.skipped||[]).map(function(r){
+    // the panel's own order: to feed A→Z, then skipped A→Z
+    var byName=function(a,b){ return String(a.employee_name||a.employee||"").localeCompare(String(b.employee_name||b.employee||""), undefined, {sensitivity:"base"}); };
+    var out=(d.rows||[]).slice().sort(byName).concat((d.skipped||[]).slice().sort(byName)).map(function(r){
       var o={ "Worker":r.employee_name||"", "ID":r.employee||"",
         "Actuals KES":+r.actuals||0, "Days worked":+r.days_worked||0,
         "Off day":(r.off_day||"")+(r.off_day_assumed?" (assumed)":""),
@@ -2899,6 +2928,11 @@
       PW.period=null;      // so pwSetMode asks for the latest period, and loads it
       pwSetMode(false);
     };
+    // Find worker filters AS YOU TYPE, by name or ID, against the list already
+    // loaded -- no Apply needed. Apply still reloads from the server (dates,
+    // farms) and Reset still clears everything. Before the first load lands
+    // there is nothing to filter; the load itself renders through the same
+    // filter, so what was typed meanwhile still applies.
     el("pf-search").addEventListener("input", function(){ if(ST.workers.length) renderPayable({}); });
 
     // issues tab: default range matches whatever the Pay workers tab is showing

@@ -55,4 +55,8 @@ work_management.patches.v1_0.seed_master_plan_name_format
 # The day guard's ceiling and its discrepancy check; insert-if-empty, nothing
 # depends on it. Above the rescue patch, which must stay last.
 work_management.patches.v1_0.seed_the_day_guard_settings
+# Feed payroll for Altura's HR roles (HR Officer, Group HR Manager, HR Manager),
+# once and insert-if-missing; a role the site lacks is skipped. Above the
+# rescue patch, which must stay last.
+work_management.patches.v1_0.grant_feed_payroll_to_hr_roles
 work_management.patches.v1_0.rescue_documents_in_renamed_states
