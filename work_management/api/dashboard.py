@@ -5427,12 +5427,31 @@ def wm_dashboard(**kwargs):
                     c["conf"] = r.conf
                 if not frappe.utils.cint(r.all_conf):
                     c["pending"] = 1
+            # Crews: a worker on a live crew is expected at work, so a day with no scan,
+            # no attendance and no leave reads A (absent from their crew), not ? (2026-12-02).
+            am_crew = {}
+            for r in frappe.db.sql("""
+                    SELECT we.employee, IFNULL(tk.subject, a.task) task_name,
+                           GREATEST(COALESCE(we.start_date, a.from_date), a.from_date) s,
+                           LEAST(COALESCE(CASE WHEN IFNULL(we.status, 'Active') = 'Left' THEN we.left_date END, a.to_date), a.to_date) t
+                    FROM `tabWork Assignment Employee` we
+                    INNER JOIN `tabWork Management Assigner` a ON a.name = we.parent
+                    LEFT JOIN `tabTask` tk ON tk.name = a.task
+                    WHERE a.docstatus < 2 AND we.employee IN %s
+                      AND a.workflow_state IN ('Pending Farm Manager', 'Pending HR Head', 'Pending GM', 'Assigned')
+                      AND a.from_date <= %s AND a.to_date >= %s""", (am_ids, am_to, am_from), as_dict=True):
+                if not r.s or not r.t:
+                    continue
+                for dd in am_days:
+                    if str(r.s) <= dd <= str(r.t):
+                        am_crew.setdefault(r.employee + "|" + dd, r.task_name or "a crew")
             # DAY CODE (2026-12-02)
-            def am_day_code(c, hl, doj, rel, dd, today, off):
+            def am_day_code(c, hl, doj, rel, dd, today, off, crew=""):
                 """One attendance-sheet letter. Evidence first (scan, attendance, leave).
                 A day before joining or after leaving, with no work on it, is blank: the
                 person was not employed, so there is nothing to record. Then the
-                holiday list (O), future days (blank), and ? when nothing is known."""
+                holiday list (O); a day on a crew with nothing to show they came is A
+                (assigned, so expected at work); future days blank; else ?."""
                 if c.get("in") or c.get("att") in ("Present", "Work From Home"):
                     return "P"
                 if c.get("att") == "Half Day":
@@ -5445,6 +5464,8 @@ def wm_dashboard(**kwargs):
                     return ""
                 if hl and off.get(hl + "|" + dd):
                     return "O"
+                if crew and dd <= today:
+                    return "A"
                 if dd > today:
                     return ""
                 return "?"
@@ -5456,9 +5477,12 @@ def wm_dashboard(**kwargs):
                        "pending": 0.0, "worked_no_presence": 0, "present_no_work": 0}
                 for dd in am_days:
                     c = am_cells.get(e.emp + "|" + dd) or {}
-                    code = am_day_code(c, e.hl, str(e.doj or ""), str(e.rel or ""), dd, am_today, am_off)
+                    am_on = am_crew.get(e.emp + "|" + dd) or ""
+                    code = am_day_code(c, e.hl, str(e.doj or ""), str(e.rel or ""), dd, am_today, am_off, am_on)
                     if code == "" and dd <= am_today:
                         c["not_employed"] = 1
+                    if code == "A" and not c.get("att"):
+                        c["crew_absent"] = am_on
                     c["c"] = code
                     if code in ("P", "HD"):
                         tot["present"] = tot["present"] + 1

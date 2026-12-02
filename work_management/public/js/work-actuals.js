@@ -2051,7 +2051,7 @@
     fc=fc||{};
     el("mw-farms").innerHTML=(farms||[]).map(function(f){
       var n=fc[f]||0;
-      return '<button type="button" class="mw-farm'+(f===MW.farm?' on':'')+'" data-mw-farm="'+esc(f)+'" aria-pressed="'+(f===MW.farm)+'">'+esc(f)+(MW.view==="wait"?'':' <b class="'+(n?'':'zero')+'">'+fmt(n)+'</b>')+'</button>';
+      return '<button type="button" class="mw-farm'+(f===MW.farm?' on':'')+'" data-mw-farm="'+esc(f)+'" aria-pressed="'+(f===MW.farm)+'" title="'+(MW.view==="wait"?'waiting for approval':'days to clear')+'">'+esc(f)+' <b class="'+(n?'':'zero')+'">'+fmt(n)+'</b></button>';
     }).join("");
     el("mw-farms").querySelectorAll("[data-mw-farm]").forEach(function(b){ b.onclick=function(){ MW.farm=b.getAttribute("data-mw-farm"); loadMissing(); }; });
   }
@@ -2233,7 +2233,7 @@
       if(seq!==MW.seq) return;
       if(w.error){ el("mw-body").innerHTML='<div class="empty">'+esc(w.error)+'</div>'; return; }
       var b=el("mw-turn"); if(b){ b.hidden=!w.your_turn; b.textContent=w.your_turn||""; }
-      if(MW.data) mwFarmButtons(MW.data.farms, null);
+      mwFarmButtons(w.farms||(MW.data&&MW.data.farms)||[], w.farm_counts||{});
       var h='';
       if(!(w.work||[]).length && !(w.reasons||[]).length){
         el("mw-body").innerHTML='<div class="mw-clear"><h3 style="margin:0 0 4px">Nothing waiting for approval on '+esc(MW.farm||"your farms")+'</h3><p style="color:var(--mute);margin:0">Fixes sent from To clear appear here until the farm manager, HR and the GM have approved them.</p></div>';

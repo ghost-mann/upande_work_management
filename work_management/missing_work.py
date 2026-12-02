@@ -535,6 +535,28 @@ def two_people_err(excuse, user):
 	return ""
 
 
+def waiting_counts(farms):
+	"""{farm: fixes not yet final} over every farm given: missing-day work records
+	(one per worker-day) plus reasons still pending. Every farm is listed, 0 when
+	nothing is waiting."""
+	out = {f: 0 for f in farms or []}
+	if not out:
+		return out
+	for farm, n in frappe.db.sql("""
+		SELECT farm, COUNT(*) FROM (
+			SELECT ac.farm farm FROM `tabWork Management Actuals` ac
+			INNER JOIN `tabWork Actuals Employee` we ON we.parent = ac.name
+			WHERE ac.missing_work_fix = 1 AND ac.docstatus < 2 AND ac.workflow_state != 'CONFIRMED'
+			AND ac.farm IN %(f)s
+			UNION ALL
+			SELECT x.farm farm FROM `tabWork Missing Day Excuse` x
+			WHERE x.status LIKE 'Pending%%' AND x.farm IN %(f)s) t
+		GROUP BY farm""", {"f": tuple(out)}):
+		if farm in out:
+			out[farm] = int(n or 0)
+	return out
+
+
 def stage_label(status):
 	return {"Pending Farm Manager": "farm manager", "Pending HR": "HR", "Pending GM": "GM",
 		"Pending HR Head": "HR", "Draft": "the enterer"}.get(status, status)
@@ -782,6 +804,10 @@ def wm_missing_work(**kwargs):
 				"stage_label": stage_label(r.status), "marked_by": r.marked_by, "can_act": 1 if can else 0})
 		out["work"] = work
 		out["reasons"] = reasons
+		# the farm buttons carry each farm's waiting count (0 in green = nothing
+		# waiting), as they carry the to-clear count on To clear (2026-12-02)
+		out["farms"] = farms
+		out["farm_counts"] = waiting_counts(farms)
 		out["your_turn"] = len([x for x in work if x["can_act"]]) + len([x for x in reasons if x["can_act"]])
 
 	elif action == "mw_ask_hr":

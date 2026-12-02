@@ -62,6 +62,46 @@ class DayCode(unittest.TestCase):
 		self.assertEqual(self.code({}, None, "", "", "2026-12-05", TODAY, OFF), "")
 
 
+class OnACrew(unittest.TestCase):
+	"""James Wanjala Walubengo (400491), 2 Dec 2026: on the BBC Control Spots crew,
+	no scan -- the sheet said ?, an assigned worker who does not come is absent."""
+	def setUp(self):
+		self.code = day_code()
+
+	def test_on_crew_no_presence_is_absent(self):
+		self.assertEqual(self.code({}, "Sunday Week Off 2026", "2025-09-21", "", "2026-12-01", TODAY, OFF, "BBC CONTROL SPOTS"), "A")
+
+	def test_today_on_crew_is_absent(self):
+		self.assertEqual(self.code({}, None, "", "", TODAY, TODAY, OFF, "BBC CONTROL SPOTS"), "A")
+
+	def test_scan_still_wins(self):
+		self.assertEqual(self.code({"in": "06:58"}, None, "", "", TODAY, TODAY, OFF, "BBC"), "P")
+
+	def test_leave_still_wins(self):
+		self.assertEqual(self.code({"leave": "Annual"}, None, "", "", TODAY, TODAY, OFF, "BBC"), "L")
+
+	def test_off_day_beats_crew(self):
+		self.assertEqual(self.code({}, "Local Holidays 2026", "", "", "2026-11-29", TODAY, OFF, "BBC"), "O")
+
+	def test_future_crew_day_is_blank(self):
+		self.assertEqual(self.code({}, None, "", "", "2026-12-05", TODAY, OFF, "BBC"), "")
+
+	def test_no_crew_still_a_question(self):
+		self.assertEqual(self.code({}, None, "", "", "2026-12-01", TODAY, OFF, ""), "?")
+
+	def test_sheet_reads_crews_and_marks_the_cell(self):
+		self.assertIn("am_crew.setdefault(r.employee", SRC)
+		self.assertIn('c["crew_absent"] = am_on', SRC)
+		self.assertIn("c.crew_absent?", JS)
+
+
+class PeopleCards(unittest.TestCase):
+	def test_assigned_and_present_cards(self):
+		self.assertIn("var onHere=on.filter(ppHere);", JS)
+		self.assertIn("'</b><span>assigned '+esc(shortDate(d.date))+'</span>", JS)
+		self.assertIn("fmt(onHere.length)+'</b><span>present'", JS)
+
+
 class Wiring(unittest.TestCase):
 	def test_both_employee_queries_read_joining_leaving_and_company(self):
 		self.assertEqual(SRC.count("e.date_of_joining doj, e.relieving_date rel"), 2)

@@ -2083,10 +2083,12 @@
     var free=ppl.filter(function(p){ return !(p.acts||[]).length; });
     var freeHere=free.filter(function(p){ return ppHere(p) && !p.leave; });
     var twice=on.filter(function(p){ return p.acts.length>1; });
+    var onHere=on.filter(ppHere);
     var acts=d.activities||[];
     var h='<div class="pp-kpis">'+
       '<div class="pp-kpi"><b>'+fmt(ppl.length)+'</b><span>'+(PP.tw?'task workers':'people')+'</span></div>'+
-      '<div class="pp-kpi"><b>'+fmt(on.length)+'</b><span>on an activity</span></div>'+
+      '<div class="pp-kpi" title="on a live activity\u2019s crew on '+esc(d.date)+' (a worker on two crews counts once)"><b>'+fmt(on.length)+'</b><span>assigned '+esc(shortDate(d.date))+'</span></div>'+
+      '<div class="pp-kpi" title="of those assigned, scanned in or marked present on '+esc(d.date)+'"><b style="color:#166534">'+fmt(onHere.length)+'</b><span>present'+(on.length?' \u00b7 '+fmt(Math.round(onHere.length*100/on.length))+'%':'')+'</span></div>'+
       '<div class="pp-kpi"><b>'+fmt(free.length)+'</b><span>free</span></div>'+
       '<div class="pp-kpi" title="free, and scanned in or marked present today"><b style="color:#166534">'+fmt(freeHere.length)+'</b><span>free &amp; at work</span></div>'+
       '<div class="pp-kpi"><b>'+fmt(acts.length)+'</b><span>live activities</span></div>'+
@@ -2178,7 +2180,7 @@
       '<div class="pp-kpi'+(PP.show==="flag"?' on':'')+'" data-show="flag" title="work recorded on a day with no scan, no Present attendance, or marked Absent/leave — and not confirmed by hand. Click to list only them."><b style="color:#991b1b">'+fmt(T.flag)+'</b><span>work, no presence</span></div>'+
       '<div class="pp-kpi'+(PP.show==="idle"?' on':'')+'" data-show="idle" title="present but no work recorded that day. Click to list only them."><b style="color:#92400e">'+fmt(T.idle)+'</b><span>present, no work</span></div>'+
       '</div>'+
-      '<div class="pp-leg"><span><i class="m-P">P</i>scan / present</span><span><i class="m-HD">½</i>half day</span><span><i class="m-A">A</i>absent</span><span><i class="m-L">L</i>leave</span><span><i class="m-O">·</i>off day</span><span><i class="m-Q">?</i>no record</span>'+
+      '<div class="pp-leg"><span><i class="m-P">P</i>scan / present</span><span><i class="m-HD">½</i>half day</span><span><i class="m-A">A</i>absent (or on a crew with no scan)</span><span><i class="m-L">L</i>leave</span><span><i class="m-O">·</i>off day</span><span><i class="m-Q">?</i>no record</span>'+
       '<span><i class="m-w" style="background:#f1f5f9">P</i>underlined = work recorded</span><span><i class="m-flag">A</i>red box = work with no presence</span><span><i class="m-conf">?</i>dashed = confirmed present by hand</span>'+(PP.show==="idle"?'<span><i class="m-P m-idle">P</i>orange box = present, no work</span>':'')+'</div>'+
       '<div class="pp-scroll"><table class="pp-m"><thead><tr><th class="nm">Worker</th>'+
       d.days.map(function(x,i){ var dt=new Date(x+"T00:00:00"), mo=(i===0||x.slice(8)==="01")&&d.days[0].slice(0,7)!==d.days[d.days.length-1].slice(0,7);
@@ -2191,7 +2193,7 @@
             if(c.work!=null) cls+=" m-w";
             if(c.flag) cls+=" m-flag"; else if(c.conf) cls+=" m-conf";
             else if(PP.show==="idle" && c.work==null && (code==="P"||code==="HD")) cls+=" m-idle";
-            var tip=d.days[i]+": "+(c.not_employed?"not employed (before joining / after leaving)":({P:"present",HD:"half day",A:"absent",L:"leave",O:"off day","?":"no scan or attendance","":"—"}[code]||code))+
+            var tip=d.days[i]+": "+(c.not_employed?"not employed (before joining / after leaving)":c.crew_absent?("assigned to "+c.crew_absent+" but no scan or attendance"+(d.days[i]===d.today?" yet today":"")+" \u2014 absent"):({P:"present",HD:"half day",A:"absent",L:"leave",O:"off day","?":"no scan or attendance","":"—"}[code]||code))+
               (c["in"]?" · in "+c["in"]:"")+(c.out?" out "+c.out:"")+(c.leave?" · "+c.leave:"")+
               (c.work!=null?" · work: "+(c.tasks||"")+" KES "+fmt(c.work)+(c.pending?" (in approval)":""):"")+(c.conf?" · confirmed present by "+c.conf:"");
             return '<td class="'+cls+'" title="'+esc(tip)+'">'+PP_CODE[code]+'</td>';
