@@ -147,7 +147,9 @@ class TestActions(unittest.TestCase):
 
 	def test_remarking_resets_the_status(self):
 		s = action("mw_excuse")
-		self.assertIn("'status': chain[0]", s)
+		# back to the first step -- or past it when the farm's own farm manager marks it
+		self.assertIn("start, own_fm = own_fm_start(chain, cfg, roles, m['farm'])", s)
+		self.assertIn("'status': start", s)
 		self.assertIn("'sent_back_by': None", s)
 
 	def test_an_approved_or_mid_chain_reason_cannot_be_remarked(self):
@@ -189,3 +191,42 @@ class TestActions(unittest.TestCase):
 
 if __name__ == "__main__":
 	unittest.main()
+
+
+class TestTheFarmManagersOwnReason(unittest.TestCase):
+	"""A reason marked by that farm's own farm manager is their approval already
+	(2026-12-07): it starts at the next step instead of waiting for them."""
+
+	def test_their_own_farm_skips_the_farm_manager_step(self):
+		chain = mw.reason_chain(ROWS)
+		self.assertEqual(mw.own_fm_start(chain, CFG, ["Farm Manager Endebess"], "Endebess"), ("Pending HR", True))
+
+	def test_with_hr_off_it_goes_to_the_gm(self):
+		self.assertEqual(mw.own_fm_start(["Pending Farm Manager", "Pending GM"], CFG, ["Farm Manager Endebess"],
+			"Endebess"), ("Pending GM", True))
+
+	def test_with_only_the_farm_manager_step_it_is_approved(self):
+		self.assertEqual(mw.own_fm_start(["Pending Farm Manager"], CFG, ["Farm Manager Endebess"], "Endebess"),
+			("Approved", True))
+
+	def test_another_farm_or_a_clerk_still_waits_for_the_farm_manager(self):
+		chain = mw.reason_chain(ROWS)
+		self.assertEqual(mw.own_fm_start(chain, CFG, ["Farm Manager Vale"], "Endebess"), ("Pending Farm Manager", False))
+		self.assertEqual(mw.own_fm_start(chain, CFG, ["Work Entry"], "Endebess"), ("Pending Farm Manager", False))
+
+	def test_the_gm_marking_is_not_a_farm_manager_approval(self):
+		chain = mw.reason_chain(ROWS)
+		self.assertEqual(mw.own_fm_start(chain, CFG, ["General Manager"], "Endebess"), ("Pending Farm Manager", False))
+
+	def test_the_farm_manager_may_still_change_it_until_hr_acts(self):
+		chain = mw.reason_chain(ROWS)
+		ex = {"status": "Pending HR", "marked_by": "fm@x", "fm_by": "fm@x"}
+		self.assertTrue(mw.still_markers(ex, chain, "fm@x"))
+		self.assertFalse(mw.still_markers(ex, chain, "clerk@x"))
+		self.assertFalse(mw.still_markers(dict(ex, status="Pending GM", hr_by="hr@x"), chain, "fm@x"))
+		self.assertFalse(mw.still_markers(dict(ex, status="Approved"), chain, "fm@x"))
+
+	def test_marking_and_undo_use_it(self):
+		self.assertIn("own_fm_start(chain, cfg, roles", action("mw_excuse"))
+		self.assertIn("still_markers(ex, chain, frappe.session.user)", action("mw_excuse"))
+		self.assertIn("still_markers(d, u_chain, frappe.session.user)", action("mw_unexcuse"))

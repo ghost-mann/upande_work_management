@@ -276,13 +276,14 @@ def load(farms, from_date, to_date):
 	excuses = {}
 	for r in frappe.db.sql("""
 		SELECT name, employee, work_date, reason, IFNULL(note, '') note, marked_by, marked_at,
+			IFNULL(fm_by, '') fm_by, IFNULL(hr_by, '') hr_by, IFNULL(gm_by, '') gm_by,
 			IFNULL(payroll_check, '') payroll_check, IFNULL(status, 'Pending Farm Manager') status,
 			IFNULL(sent_back_by, '') sent_back_by, IFNULL(sent_back_reason, '') sent_back_reason
 		FROM `tabWork Missing Day Excuse`
 		WHERE employee IN %(e)s AND work_date BETWEEN %(f)s AND %(t)s""", args, as_dict=True):
 		excuses[(r.employee, str(r.work_date))] = {"name": r.name, "reason": r.reason, "note": r.note,
 			"marked_by": r.marked_by, "marked_at": str(r.marked_at or ""), "payroll_check": r.payroll_check,
-			"status": r.status, "sent_back_by": r.sent_back_by, "sent_back_reason": r.sent_back_reason}
+			"fm_by": r.fm_by, "hr_by": r.hr_by, "gm_by": r.gm_by, "status": r.status, "sent_back_by": r.sent_back_by, "sent_back_reason": r.sent_back_reason}
 	ar_open = set()
 	if frappe.db.exists("DocType", "Attendance Request"):
 		for emp, af, at in frappe.db.sql("""SELECT employee, from_date, to_date FROM `tabAttendance Request`
@@ -488,6 +489,27 @@ def next_status(status, chain):
 	return "Approved"
 
 
+def own_fm_start(chain, cfg, roles, farm):
+	"""(status, took_fm_step) for a reason being marked now. A reason marked by that
+	farm's own farm manager is their approval already: it starts after the farm
+	manager step (2026-12-07), so it never waits for them to approve themselves."""
+	if chain and chain[0] == "Pending Farm Manager" and \
+			(cfg.get("farm_approver_role") or {}).get(farm) in set(roles or []):
+		return next_status(chain[0], chain), True
+	return (chain or ["Pending Farm Manager"])[0], False
+
+
+def still_markers(ex, chain, user):
+	"""May `user` still change or undo this reason? While it waits at the first step
+	(or was sent back), or -- a farm manager's own reason -- while nobody after them
+	has acted on it yet."""
+	status = ex.get("status")
+	if status in ("Sent back", chain[0]):
+		return True
+	return bool(user and ex.get("marked_by") == user and ex.get("fm_by") == user
+		and not ex.get("hr_by") and not ex.get("gm_by") and status in REASON_ORDER)
+
+
 def reason_stand_ins():
 	"""Settings > Approval stand-ins rows (stage, user, farm)."""
 	if not frappe.db.exists("DocType", "Work Management Approval Stand In"):
@@ -667,7 +689,7 @@ def wm_missing_work(**kwargs):
 				elif ex.get("payroll_check"):
 					err = (r["employee"] + " on " + r["day"] + " is locked in payroll check " +
 						ex["payroll_check"] + ".")
-				elif ex and ex.get("status") not in ("Sent back", chain[0]):
+				elif ex and not still_markers(ex, chain, frappe.session.user):
 					err = (r["employee"] + " on " + r["day"] + "'s reason is already approved by the " +
 						stage_label(chain[0]) + "; ask for it to be sent back to change it.")
 				if err:
@@ -678,12 +700,14 @@ def wm_missing_work(**kwargs):
 			now = frappe.utils.now()
 			for r in rows:
 				m = missing[(r["employee"], r["day"])]
+				start, own_fm = own_fm_start(chain, cfg, roles, m["farm"])
 				if m["excuse"]:
 					# marked again (after a send back, or before anyone approved it): starts over
 					frappe.db.set_value("Work Missing Day Excuse", m["excuse"]["name"], {"reason": reason,
-						"note": note, "marked_by": frappe.session.user, "marked_at": now, "status": chain[0],
+						"note": note, "marked_by": frappe.session.user, "marked_at": now, "status": start,
 						"sent_back_by": None, "sent_back_at": None, "sent_back_reason": None,
-						"fm_by": None, "fm_at": None, "hr_by": None, "hr_at": None, "gm_by": None, "gm_at": None})
+						"fm_by": frappe.session.user if own_fm else None, "fm_at": now if own_fm else None,
+						"hr_by": None, "hr_at": None, "gm_by": None, "gm_at": None})
 					continue
 				doc = frappe.new_doc("Work Missing Day Excuse")
 				doc.employee = r["employee"]
@@ -694,7 +718,10 @@ def wm_missing_work(**kwargs):
 				doc.assignment = m["crews"][0]["assignment"] if m["crews"] else None
 				doc.marked_by = frappe.session.user
 				doc.marked_at = now
-				doc.status = chain[0]
+				doc.status = start
+				if own_fm:
+					doc.fm_by = frappe.session.user
+					doc.fm_at = now
 				doc.insert(ignore_permissions=True)
 			frappe.db.commit()
 			out["excused"] = len(rows)
@@ -705,14 +732,16 @@ def wm_missing_work(**kwargs):
 			names = frappe.parse_json(names or "[]")
 		err = None
 		docs = frappe.get_all("Work Missing Day Excuse", filters={"name": ["in", names or ["__none__"]]},
-			fields=["name", "farm", "payroll_check", "employee", "work_date", "status"])
-		first = reason_chain(cfg.get("stage_rows"))[0]
+			fields=["name", "farm", "payroll_check", "employee", "work_date", "status", "marked_by",
+				"fm_by", "hr_by", "gm_by"])
+		u_chain = reason_chain(cfg.get("stage_rows"))
+		first = u_chain[0]
 		if not docs:
 			err = "Nothing to undo."
 		for d in docs:
 			if d.payroll_check:
 				err = d.employee + " on " + str(d.work_date) + " is locked in payroll check " + d.payroll_check + "."
-			elif d.status not in (first, "Sent back"):
+			elif not still_markers(d, u_chain, frappe.session.user):
 				err = d.employee + " on " + str(d.work_date) + "'s reason is already approved by the " + stage_label(first) + "."
 			elif not may_record(cfg, roles, d.farm):
 				err = "You may not record work on " + str(d.farm) + "."
