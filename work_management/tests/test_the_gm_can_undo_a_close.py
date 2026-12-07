@@ -59,15 +59,17 @@ class TestRejectingACloseRequest(unittest.TestCase):
 	def setUp(self):
 		self.block = action_block("act_close_reject")
 
-	def test_only_the_gm_may(self):
+	def test_only_the_farm_manager_or_the_gm_may(self):
 		self.assertTrue(gm_gated(self.block))
-		self.assertIn("if not err and not is_gm", self.block)
+		# every request is the plan's farm manager's to answer, the GM's as backup
+		# (wmg_close_fm_ok lets the GM through on any farm) -- 2026-12-07
+		self.assertIn("elif not wmg_close_fm_ok(cs.farm):", self.block)
 
 	def test_a_reason_is_required(self):
 		self.assertRegex(self.block, r"if not reason:\s*\n\s*err =")
 
 	def test_only_a_pending_request_can_be_turned_down(self):
-		self.assertIn('!= "Close Requested"', self.block)
+		self.assertIn('not in ("Close Requested", CLOSE_FM_STATE)', self.block)
 
 	def test_the_plan_goes_back_to_open_and_the_request_is_cleared(self):
 		for field in ("custom_close_state", "custom_close_requested_by",

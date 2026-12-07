@@ -215,6 +215,22 @@ def wm_actuals(**kwargs):
                 verb + ".")
 
 
+    # THE FARM MANAGER DECIDES EARLY CLOSES (2026-12-02, widened 2026-12-07): a section
+    # head's request goes to the plan's farm manager, who rates the work and approves,
+    # and that closes the plan -- no GM step. A farm manager closes a plan on their own
+    # farm at once, with a rating, without asking anyone. The GM and System Manager are
+    # the backup: they may do either on any farm. Old "Close Requested" (GM) requests
+    # can be answered by the farm's farm manager too.
+    CLOSE_FM_STATE = "Pending Farm Manager"
+
+
+    def wmg_close_fm_ok(farm):
+        """1 when this person may close a plan on `farm` at once or answer its close request."""
+        if WMG_GM:
+            return 1
+        return 1 if (farm and str(farm).strip() in wmg_fm) else 0
+
+
     def wmg_left_err(asg, emp, left_date):
         """Why `emp` cannot be released from `asg` on `left_date`, or "". Not in the
         future, not after the assignment ends, not before they started on it, and not
@@ -1394,6 +1410,18 @@ def wm_actuals(**kwargs):
             # ONE doc per assignment: resume existing Draft/Rejected, else create new.
             # missing-day records (missing_work_fix) live beside the main record: never
             # resumed by it and never locking it
+            # ONE SAVE AT A TIME PER ASSIGNMENT (2026-12-02): two saves arriving together
+            # (a double click, two tabs) each found no draft and each made one -- the two
+            # then blocked each other as "one worker, one day, one task" (WMAC-1781403 /
+            # -1781404). Locking the assignment row makes the second save wait until the
+            # first has committed, and then finds the first one's draft and updates it
+            # instead of making another. Nothing has been written by this request yet, so
+            # the commit only ends its read snapshot: without it the waiting save would
+            # still read from before the first one committed (MariaDB then refuses it
+            # with "Record has changed since last read").
+            if not mw_fix:
+                frappe.db.commit()
+                frappe.db.get_value("Work Management Assigner", assignment, "name", for_update=True)
             existing = frappe.db.get_all("Work Management Actuals",
                 filters={"assignment": assignment, "workflow_state": ["in", ["Draft", "Rejected"]], "missing_work_fix": 0},
                 pluck="name", limit=1)
@@ -2425,8 +2453,16 @@ def wm_actuals(**kwargs):
                 is_requester = True
         out["user"] = frappe.session.user
         out["is_gm"] = 1 if is_gm else 0
-        out["can_request"] = 1 if is_requester else 0
-        out["can_close_now"] = 1 if is_gm else 0
+        # the farm manager closes their own farm's plans at once; the GM any farm's
+        plan_farm = frappe.db.get_value("Work Management Planner", plan, "farm") if plan else None
+        if plan:
+            out["can_close_now"] = 1 if (is_gm or wmg_close_fm_ok(plan_farm)) else 0
+        else:
+            out["can_close_now"] = 1 if (is_gm or wmg_fm) else 0
+        # everyone else who may ask (a section head, a farm manager of another farm)
+        # asks the plan's farm manager, who rates the work
+        out["can_request"] = 1 if (is_requester and not out["can_close_now"]) else 0
+        out["request_to_fm"] = 1
         if plan:
             cs = frappe.db.get_value("Work Management Planner", plan,
                 ["custom_close_state", "custom_close_requested_by", "custom_close_request_date",
@@ -2437,6 +2473,9 @@ def wm_actuals(**kwargs):
             out["close_requested_by"] = cs.custom_close_requested_by if cs else None
             out["closed_by"] = cs.custom_closed_by if cs else None
             out["close_reason"] = cs.custom_close_reason if cs else None
+            # a section head's request waits for the farm manager, who approves it here
+            out["can_fm_approve"] = 1 if (out["close_state"] in (CLOSE_FM_STATE, "Close Requested") and
+                wmg_close_fm_ok(plan_farm)) else 0
             out["fulfilled_qty"] = frappe.utils.flt(cs.fulfilled_qty) if cs else 0
             out["target_qty"] = frappe.utils.flt(cs.quantity) if cs else 0
             # the GM's refusal, so whoever asked can see it was turned down and why --
@@ -2469,9 +2508,14 @@ def wm_actuals(**kwargs):
         crl = frappe.db.get_all("Has Role", filters={"parent": frappe.session.user}, pluck="role")
         is_gm = ("General Manager" in crl) or ("System Manager" in crl)
         is_requester = False
+        is_fm_role = False
         for r in crl:
             if r.startswith("Farm Manager") or r == "Production Section Head":
                 is_requester = True
+            if r.startswith("Farm Manager"):
+                is_fm_role = True
+        # every request goes to the plan's farm manager, who rates the work (2026-12-07)
+        to_fm = 1
         err = None
         if not plan:
             err = "No plan resolved for this close request"
@@ -2480,7 +2524,9 @@ def wm_actuals(**kwargs):
         # A RATING WITH EVERY EARLY CLOSE (2026-11-19): whoever asks rates the work
         # done, and the GM rates it again when closing (prefilled with this one).
         cl_rating = (frappe.form_dict.get("rating") or "").strip()
-        if not err and cl_rating not in ("1 - Good", "2 - Fair", "3 - Rework"):
+        if to_fm:
+            cl_rating = ""  # the farm manager rates a section head's request
+        if not err and not to_fm and cl_rating not in ("1 - Good", "2 - Fair", "3 - Rework"):
             err = "Rate the work done (Good, Fair or Rework) to close a plan early"
         if not err and not (is_requester or is_gm):
             err = "You are not allowed to request a close (need Farm Manager or Section Head)"
@@ -2490,17 +2536,21 @@ def wm_actuals(**kwargs):
                 err = "This plan is already closed"
             elif cstate == "Close Requested":
                 err = "A close request is already pending GM approval"
+            elif cstate == CLOSE_FM_STATE:
+                err = "A close request is already waiting for the farm manager"
         if err:
             out["error"] = err
         else:
-            frappe.db.set_value("Work Management Planner", plan, "custom_close_state", "Close Requested", update_modified=False)
+            new_cstate = CLOSE_FM_STATE
+            frappe.db.set_value("Work Management Planner", plan, "custom_close_state", new_cstate, update_modified=False)
             frappe.db.set_value("Work Management Planner", plan, "custom_close_requested_by", frappe.session.user, update_modified=False)
             frappe.db.set_value("Work Management Planner", plan, "custom_close_request_date", frappe.utils.today(), update_modified=False)
             frappe.db.set_value("Work Management Planner", plan, "custom_close_reason", reason, update_modified=False)
-            frappe.db.set_value("Work Management Planner", plan, "custom_close_request_rating", cl_rating, update_modified=False)
+            frappe.db.set_value("Work Management Planner", plan, "custom_close_request_rating", cl_rating or None, update_modified=False)
             frappe.db.commit()
             out["plan"] = plan
-            out["close_state"] = "Close Requested"
+            out["close_state"] = new_cstate
+            out["sent_to"] = "Farm Manager"
 
 
     # ---------------------------------------------------------------------
@@ -2509,16 +2559,26 @@ def wm_actuals(**kwargs):
     elif action == "act_close_pending":
         crl = frappe.db.get_all("Has Role", filters={"parent": frappe.session.user}, pluck="role")
         is_gm = ("General Manager" in crl) or ("System Manager" in crl)
-        if not is_gm:
+        # the GM answers farm managers' requests; a farm manager answers their
+        # section heads' (the GM and System Manager may answer those too)
+        if not (is_gm or wmg_fm):
             out["pending"] = []
             out["not_gm"] = 1
         else:
-            rows = frappe.db.get_all("Work Management Planner",
-                filters={"custom_close_state": "Close Requested"},
-                fields=["name", "farm", "block_section", "task", "quantity", "fulfilled_qty",
+            pend_fields = ["name", "farm", "block_section", "task", "quantity", "fulfilled_qty",
                         "remaining_qty", "uom", "custom_close_requested_by", "custom_close_request_date",
-                        "custom_close_reason", "custom_close_request_rating"],
-                order_by="custom_close_request_date desc", limit=200)
+                        "custom_close_reason", "custom_close_request_rating", "custom_close_state"]
+            rows = []
+            if is_gm:
+                rows = frappe.db.get_all("Work Management Planner",
+                    filters={"custom_close_state": ["in", ["Close Requested", CLOSE_FM_STATE]]},
+                    fields=pend_fields, order_by="custom_close_request_date desc", limit=200)
+            else:
+                rows = frappe.db.get_all("Work Management Planner",
+                    filters={"custom_close_state": ["in", ["Close Requested", CLOSE_FM_STATE]], "farm": ["in", wmg_fm]},
+                    fields=pend_fields, order_by="custom_close_request_date desc", limit=200)
+            for r in rows:
+                r["waiting_for"] = "Farm Manager" if r.custom_close_state == CLOSE_FM_STATE else "GM"
             # fulfilled/remaining stored on the plan are stale — compute LIVE from
             # every recorded actuals doc (drafts and pending included, since a
             # close finalises them). done = recorded so far; remaining = target - done.
@@ -2561,14 +2621,16 @@ def wm_actuals(**kwargs):
         err = None
         if not plan:
             err = "No plan resolved for this close"
-        if not err and not is_gm:
-            err = "Only the General Manager can confirm a close"
         stored_reason = None
         if not err:
             cstate = frappe.db.get_value("Work Management Planner", plan, "custom_close_state") or ""
             stored_reason = frappe.db.get_value("Work Management Planner", plan, "custom_close_reason")
+            # the plan's farm manager closes it -- at once, or approving a request (2026-12-07)
+            fm_close = wmg_close_fm_ok(frappe.db.get_value("Work Management Planner", plan, "farm"))
             if cstate == "Closed":
                 err = "This plan is already closed"
+            elif not (is_gm or fm_close):
+                err = "Only this farm's farm manager (or the GM) can close this plan"
         # reason: use the one supplied now, else the one stored on a pending request
         use_reason = reason or (stored_reason or "")
         if not err and not use_reason:
@@ -2730,16 +2792,16 @@ def wm_actuals(**kwargs):
             err = "No plan given"
         if not reason:
             err = "A reason is required to reject a close request"
-        if not err and not is_gm:
-            err = "Only the General Manager can reject a close request"
         cs = None
         if not err:
             cs = frappe.db.get_value("Work Management Planner", plan,
-                ["custom_close_state", "custom_close_requested_by", "custom_close_reason"], as_dict=True)
+                ["custom_close_state", "custom_close_requested_by", "custom_close_reason", "farm"], as_dict=True)
             if not cs:
                 err = "Plan not found"
-            elif (cs.custom_close_state or "") != "Close Requested":
+            elif (cs.custom_close_state or "") not in ("Close Requested", CLOSE_FM_STATE):
                 err = "There is no close request pending on this plan"
+            elif not wmg_close_fm_ok(cs.farm):
+                err = "Only this farm's farm manager (or the GM) can reject this close request"
         if err:
             out["error"] = err
         else:

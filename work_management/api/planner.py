@@ -618,6 +618,15 @@ def wm_planner(**kwargs):
         out["user"] = frappe.session.user
         out["is_section_head"] = ("Production Section Head" in rl) or is_fm
         out["is_approver"] = is_fm
+        # the close dialog: the GM closes at once on any farm, a farm manager on their
+        # own farms (as act_close_confirm allows); anyone else asks the farm manager
+        out["is_gm"] = ("General Manager" in rl) or ("System Manager" in rl)
+        fm_farms = []
+        for pair in (("Farm Manager Saboti", "Saboti"), ("Farm Manager Lokitela", "Lokitela"),
+                     ("Farm Manager Endebess", "Endebess"), ("Farm Manager Valle", "Vale")):
+            if pair[0] in rl:
+                fm_farms.append(pair[1])
+        out["fm_farms"] = fm_farms
 
     elif action == "submit":
         farm = frappe.form_dict.get("farm")

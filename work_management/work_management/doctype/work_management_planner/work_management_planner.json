@@ -286,7 +286,7 @@
    "fieldname": "custom_close_state",
    "fieldtype": "Select",
    "label": "Close State",
-   "options": "\nClose Requested\nClosed\nCompleted",
+   "options": "\nPending Farm Manager\nClose Requested\nClosed\nCompleted",
    "read_only": 1,
    "description": "How the plan closed. Close Requested then Closed is somebody asking and being granted it; Completed is the app closing the plan itself once the confirmed quantity reaches the target, so it drops out of the pickers. Both count as closed wherever the state is read."
   },
@@ -475,7 +475,7 @@
  "idx": 0,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-21 12:00:00.000000",
+ "modified": "2026-12-02 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Work Management",
  "name": "Work Management Planner",

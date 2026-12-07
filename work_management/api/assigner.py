@@ -1207,6 +1207,8 @@ def wm_assigner(**kwargs):
         out["is_accounts"] = 1 if (("System Manager" in rl) or any(
             r in rl for r in (CAPABILITIES.get("handle_payments") or []))) else 0
         out["is_farm_manager"] = ("Farm Manager" in rl) or any(_r_ in rl for _r_ in FARM_APPROVER_ROLE.values())
+        # the farms whose plans this person closes at once (2026-12-07)
+        out["fm_farms"] = wmg_fm
 
     # ===== ACTUALS (act_) =====
     elif action == "a_detail":

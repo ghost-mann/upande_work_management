@@ -71,8 +71,8 @@
 
   // ── plan close (shared) ─────────────────────────────────
   // The close workflow lives in the wm_actuals script (single source of truth),
-  // so we POST there directly rather than duplicating the logic here. GM closes
-  // instantly; Farm Manager / Section Head sends a request for the GM to confirm.
+  // so we POST there directly rather than duplicating the logic here. The GM, or the
+  // plan's farm manager, closes at once; anyone else asks that farm manager.
   function closeCall(action, assignment, reason, rating){
     var token = (typeof frappe!=="undefined" && frappe.csrf_token) ? frappe.csrf_token : "";
     var p=new URLSearchParams();
@@ -84,13 +84,21 @@
       body:p.toString(), credentials:"same-origin"
     }).then(function(r){ if(!r.ok) throw new Error("HTTP "+r.status); return r.json(); }).then(function(j){ return j.message||{}; });
   }
+  // who may close this plan at once is the server's call: the GM on any farm, a farm
+  // manager on their own (2026-12-07); everyone else asks the plan's farm manager
   function openCloseDialog(assignment, planName, onDone){
-    var isGm = ST.roles && ST.roles.is_gm;
+    closeCall("act_close_roles", assignment, "", "").then(function(d){
+      buildCloseDialog(assignment, planName, onDone, !!d.can_close_now);
+    }).catch(function(e){ toast("Could not check close permissions"); });
+  }
+  function buildCloseDialog(assignment, planName, onDone, isGm){
+    // a request goes to the plan's farm manager, who rates the work -- no rating asked here
+    var toFm = !isGm;
     var dlg=el("wa-subdialog");
     var title = isGm ? "Close plan now" : "Request close";
     var desc = isGm
-      ? "This finalises any open draft actuals to Confirmed and caps the plan (target kept for reporting). A reason is required."
-      : "This sends a close request to the GM. Entry stays open until they confirm. A reason is required.";
+      ? "Rate the work done. This finalises any open draft actuals to Confirmed and caps the plan (target kept for reporting). A reason is required."
+      : "This sends a close request to the farm manager, who rates the work and closes the plan. Entry stays open until then. A reason is required.";
     dlg.innerHTML =
       '<div style="background:#fff;max-width:440px;width:92%;border:2px solid var(--ink)">'+
         '<div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--faint)">'+
@@ -101,8 +109,8 @@
           '<div style="font-size:12px;color:#444;margin-bottom:10px">'+esc(desc)+(planName?(' <span style="color:#777">Plan <b>'+esc(planName)+'</b>.</span>'):'')+'</div>'+
           '<label style="display:block;font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--mute);font-weight:600;margin-bottom:5px">Reason (required)</label>'+
           '<textarea id="wac-reason" rows="3" style="font-family:inherit;font-size:13px;border:1px solid var(--line);padding:8px 10px;width:100%;background:#fff;color:var(--ink);resize:vertical" placeholder="e.g. crop finished early, '+esc(TX("unit_singular","block").toLowerCase())+' cleared ahead of target"></textarea>'+
-          '<label style="display:block;font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--mute);font-weight:600;margin:10px 0 5px">Rating of the work done (required)</label>'+
-          '<select id="wac-rating" style="font-family:inherit;font-size:13px;border:1px solid var(--line);padding:7px 10px;background:#fff"><option value="">— rate it —</option><option>1 - Good</option><option>2 - Fair</option><option>3 - Rework</option></select>'+
+          (toFm?'':'<label style="display:block;font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--mute);font-weight:600;margin:10px 0 5px">Rating of the work done (required)</label>')+
+          (toFm?'':'<select id="wac-rating" style="font-family:inherit;font-size:13px;border:1px solid var(--line);padding:7px 10px;background:#fff"><option value="">— rate it —</option><option>1 - Good</option><option>2 - Fair</option><option>3 - Rework</option></select>')+
         '</div>'+
         '<div style="display:flex;justify-content:flex-end;gap:10px;padding:14px 18px;border-top:1px solid var(--faint)">'+
           '<button type="button" class="btn" id="wac-cancel">Cancel</button>'+
@@ -118,13 +126,13 @@
     go.onclick=function(){
       var reason=(ta.value||"").trim();
       if(!reason){ toast("A reason is required"); return; }
-      var rating=el("wac-rating").value;
-      if(!rating){ toast("Rate the work done first"); return; }
+      var rating=toFm ? "" : el("wac-rating").value;
+      if(!rating && !toFm){ toast("Rate the work done first"); return; }
       go.disabled=true;
       closeCall(isGm?"act_close_confirm":"act_close_request", assignment, reason, rating).then(function(d){
         if(d.error){ toast("Error: "+d.error); go.disabled=false; return; }
         shut();
-        toast(isGm ? "Plan closed" : "Close request sent to GM");
+        toast(isGm ? "Plan closed" : ("Close request sent to the "+(d.sent_to==="Farm Manager"?"farm manager":"GM")));
         if(typeof onDone==="function") onDone();
       }).catch(function(e){ toast("Close failed"); go.disabled=false; });
     };
@@ -734,7 +742,7 @@
     var all=ST._arejRows||[];
     if(!all.length){ b.className=""; b.innerHTML='<div class="empty">Nothing rejected — you’re all clear.</div>'; return; }
     var isGm=ST.roles&&ST.roles.is_gm;
-    var closeLabel=isGm?"Close plan":"Request close";
+    var closeLabel=(isGm||(ST.roles&&(ST.roles.fm_farms||[]).length))?"Close plan":"Request close";
     b.className="";
     b.innerHTML='<div class="note" style="margin-bottom:8px">These assignments were rejected. Click <b>Edit</b> to adjust the roster and resubmit — or <b>'+closeLabel+'</b> if the underlying plan should be stopped.</div>'
       + fbar(all,{dates:true,ph:"Search ref, plan, "+TX("top_singular","Farm").toLowerCase()+", "+TX("unit_singular","Block").toLowerCase()+", task…"});

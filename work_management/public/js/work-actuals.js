@@ -178,7 +178,7 @@
     if(r.is_hr_head) q.push({key:"hr",label:"HR Head",stage:"Pending HR Head",action:"act_hr_approve"});
     q.push({key:"gm",label:"GM",stage:"Pending GM",action:"act_gm_approve"});
     if(r.off_day_requests && (r.is_farm_manager || r.is_gm)) q.push({key:"offday",label:"Off-day Requests"});
-    if(r.is_gm) q.push({key:"close",label:"Close Requests"});
+    if(r.is_gm || r.is_farm_manager) q.push({key:"close",label:"Close Requests"});
     if(r.is_gm) q.push({key:"closed",label:"Closed Plans"});
     return q;
   }
@@ -502,7 +502,7 @@
     loadCloseControl(a);
   }
 
-  // ---- early close (both doc + plan; GM instant, FM/section head requests) ----
+  // ---- early close (both doc + plan; the farm manager or GM closes at once, others request) ----
   function loadCloseControl(a){
     var box=el("ac-closebox"); if(!box) return;
     box.innerHTML="";
@@ -518,12 +518,26 @@
         return;
       }
       var head='<div style="font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:#777;font-weight:700;margin-bottom:6px">Close this plan early</div>';
+      if(state==="Pending Farm Manager"){
+        // a section head's request: the farm manager rates it, and approving closes the plan
+        var pfm='<div style="border:1px solid #a06000;background:#fff8ef;padding:10px 12px;font-size:11px;color:#7a4a00">'+
+          '<b>Close requested — awaiting the farm manager.</b> '+esc(pctTxt)+'.'+
+          (d.close_reason?('<div style="margin-top:3px">Reason: '+esc(d.close_reason)+'</div>'):'')+
+          (d.close_requested_by?('<div style="opacity:.8;margin-top:2px">Requested by '+esc(d.close_requested_by)+'</div>'):'')+'</div>';
+        if(d.can_fm_approve){
+          pfm+='<button type="button" class="btn solid" id="ac-close-fmok" style="margin-top:10px">Rate &amp; close</button>';
+        }
+        box.innerHTML=head+pfm;
+        var fbtn=el("ac-close-fmok");
+        if(fbtn) fbtn.onclick=function(){ openCloseModal(true, d.close_reason||"", true); };
+        return;
+      }
       if(state==="Close Requested"){
         var pend='<div style="border:1px solid #a06000;background:#fff8ef;padding:10px 12px;font-size:11px;color:#7a4a00">'+
           '<b>Close requested — awaiting GM.</b> '+esc(pctTxt)+'.'+
           (d.close_reason?('<div style="margin-top:3px">Reason: '+esc(d.close_reason)+'</div>'):'')+
           (d.close_requested_by?('<div style="opacity:.8;margin-top:2px">Requested by '+esc(d.close_requested_by)+'</div>'):'')+'</div>';
-        // GM can confirm a pending request straight from here
+        // an old request to the GM: the farm's farm manager (or the GM) answers it here
         if(d.can_close_now){
           pend+='<button type="button" class="btn solid" id="ac-close-confirm" style="margin-top:10px">Approve &amp; close now</button>';
         }
@@ -539,34 +553,38 @@
           '<b>Last close request was rejected</b> on '+esc(lr.on)+'.<div style="margin-top:3px">'+esc(lr.text)+'</div></div>';
       }
       if(d.can_close_now){
-        // someone who may both close and request (e.g. a System Manager who is also a
-        // farm manager) gets both: close at once, or send it to the GM queue (2026-11-30)
-        box.innerHTML=head+'<div style="font-size:11px;color:#555;margin-bottom:8px">'+esc(pctTxt)+'. As GM you can close immediately — any open draft is finalised and the remaining target is capped.'+
-          (d.can_request?' Or send a close request to the GM queue — entry stays open until it is approved.':'')+'</div>'+
-          '<button type="button" class="btn solid" id="ac-close-now">Close plan now</button>'+
-          (d.can_request?' <button type="button" class="btn" id="ac-close-req">Request close</button>':'');
+        // the plan's farm manager (or the GM, as backup) closes at once with a rating (2026-12-07)
+        box.innerHTML=head+'<div style="font-size:11px;color:#555;margin-bottom:8px">'+esc(pctTxt)+'. You can close this plan immediately: rate the work done, any open draft is finalised and the remaining target is capped.</div>'+
+          '<button type="button" class="btn solid" id="ac-close-now">Close plan now</button>';
         el("ac-close-now").onclick=function(){ openCloseModal(true, ""); };
-        if(el("ac-close-req")) el("ac-close-req").onclick=function(){ openCloseModal(false, ""); };
       } else if(d.can_request){
-        box.innerHTML=head+'<div style="font-size:11px;color:#555;margin-bottom:8px">'+esc(pctTxt)+'. Send a close request to the GM — entry stays open until they confirm.</div>'+
+        box.innerHTML=head+'<div style="font-size:11px;color:#555;margin-bottom:8px">'+esc(pctTxt)+'. '+
+          'Send a close request to the farm manager — they rate the work, and their approval closes the plan. Entry stays open until then.</div>'+
           '<button type="button" class="btn" id="ac-close-req">Request close</button>';
-        el("ac-close-req").onclick=function(){ openCloseModal(false, ""); };
+        el("ac-close-req").onclick=function(){ openCloseModal(false, "", false, true); };
       } else {
         box.innerHTML="";  // no permission -> no control
       }
     }).catch(function(e){ box.innerHTML=""; });
   }
-  function openCloseModal(isGm, presetReason){
+  // isGm: close now (the GM, or a farm manager approving a section head's request: fmApprove);
+  // toFm: a section head's request, which the farm manager rates -- no rating asked here
+  function openCloseModal(isGm, presetReason, fmApprove, toFm){
     var m=el("ac-closemodal"); if(!m) return;
     ST._closeIsGm=isGm;
+    ST._closeToFm=!isGm && !!toFm;
     ST._planAct=null;
-    el("ac-close-title").textContent = isGm ? "Close plan now" : "Request close";
-    el("ac-close-desc").textContent = isGm
-      ? "This finalises any open draft actuals to Confirmed and caps the plan (target kept for reporting). A reason is required."
+    el("ac-close-title").textContent = fmApprove ? "Rate & close" : (isGm ? "Close plan now" : "Request close");
+    el("ac-close-desc").textContent = fmApprove
+      ? "A section head asked to close this plan. Rate the work done: approving finalises open draft actuals to Confirmed, caps the plan (target kept) and frees the workers."
+      : isGm
+      ? "Rate the work done. This finalises any open draft actuals to Confirmed and caps the plan (target kept for reporting). A reason is required."
+      : ST._closeToFm
+      ? "This sends a close request to the farm manager, who rates the work and closes the plan. Entry stays open until then. A reason is required."
       : "This sends a close request to the GM. Entry stays open until they confirm. A reason is required.";
     var ta=el("ac-close-reason"); ta.value=presetReason||"";
-    closeRating(true, "");
-    el("ac-close-go").textContent = isGm ? "Close now" : "Send request";
+    closeRating(!ST._closeToFm, "");
+    el("ac-close-go").textContent = fmApprove ? "Close plan" : (isGm ? "Close now" : "Send request");
     el("ac-close-go").disabled = !ta.value.trim();
     m.style.display="flex";
   }
@@ -632,8 +650,8 @@
     if(!reason){ toast("A reason is required"); return; }
     if(ST._planAct){ submitPlanAct(reason); return; }
     var act = ST._closeIsGm ? "act_close_confirm" : "act_close_request";
-    var rating=el("ac-close-rating") ? el("ac-close-rating").value : "";
-    if(!rating){ toast("Rate the work done first"); return; }
+    var rating=(el("ac-close-rating") && !ST._closeToFm) ? el("ac-close-rating").value : "";
+    if(!rating && !ST._closeToFm){ toast("Rate the work done first"); return; }
     el("ac-close-go").disabled=true;
     call({action:act, assignment:ST.asg, reason:reason, rating:rating}).then(function(d){
       if(d.error){ toast("Error: "+d.error); el("ac-close-go").disabled=false; return; }
@@ -641,7 +659,7 @@
       if(ST._closeIsGm){
         toast("Plan closed — "+fmt(d.finalised_actuals||0)+" actuals finalised · "+fmt(d.fulfilled_qty)+"/"+fmt(d.target_qty)+" done");
       } else {
-        toast("Close request sent to GM");
+        toast("Close request sent to the "+(d.sent_to==="Farm Manager"?"farm manager":"GM"));
       }
       // reload detail so the close box + grid reflect new state
       onAsg(ST.asg);
@@ -912,8 +930,8 @@
     var draftReady = ST.asg && grand>0 && !locked && !over && !noTarget;
     // SUBMIT: when plan qty is completed (100%) OR salaried-only (documented balance)
     var submitReady = draftReady && complete;
-    el("b-acdraft").disabled=!draftReady;
-    el("b-acsubmit").disabled=!submitReady;
+    el("b-acdraft").disabled=!draftReady || !!ST._saving;
+    el("b-acsubmit").disabled=!submitReady || !!ST._saving;
     ST._over=over; ST._noTarget=noTarget; ST._projRemain=projRemain; ST._complete=complete;
     // submit hint: show how much more is needed to complete before submit unlocks
     var hint=el("ac-submithint");
@@ -944,11 +962,22 @@
       }
     }
     if(!payload.length){ toast("Enter at least one quantity"); return; }
+    // ONE SAVE AT A TIME (2026-12-02): a second click while the first save was still
+    // on its way made a second, identical draft (WMAC-1781403/-1781404, Endebess
+    // security, 30 Nov), and then each draft blocked the other as "one worker, one
+    // day, one task". The buttons stay off until the server has answered.
+    if(ST._saving){ toast("Still saving — wait for it to finish"); return; }
     var args={ action:"act_submit", assignment:ST.asg, rows:payload.join("|") };
     if(ST.confirm && Object.keys(ST.confirm).length) args.confirm_present=Object.keys(ST.confirm).join("|");
     if(submitNow) args.submit_now=1;
     if(ST._editingDoc){ args.edit_doc=ST._editingDoc; }  // approver updating a pending doc in place
     el("b-acdraft").disabled=true; el("b-acsubmit").disabled=true;
+    function sendSave(a2){
+      if(ST._saving) return;
+      ST._saving=true;
+      call(a2).then(function(d){ ST._saving=false; handleResp(d); })
+        .catch(function(e){ ST._saving=false; toast(e && e.message ? e.message : "Failed to save"); refresh(); });
+    }
     function handleResp(d){
       if(d.needs_presence){
         // NO SCAN YET: the biometric data can come in late. Tick who was at work;
@@ -996,7 +1025,7 @@
         }
         if(window.confirm("Attendance check — quantities entered for workers who were not supposed to be at work:\n\n"+lines.join("\n")+"\n\nRecord these actuals anyway? The override is recorded on the document.")){
           args.att_override=1;
-          call(args).then(handleResp).catch(function(e){ toast(e && e.message ? e.message : "Failed to save"); refresh(); });
+          sendSave(args);
         } else { refresh(); onAsg(ST.asg); }
         return;
       }
@@ -1012,7 +1041,7 @@
           '<input id="ac-qr-in" style="width:70%;padding:6px 9px;border:1px solid var(--line);border-radius:8px" placeholder="e.g. double shift agreed with the farm manager"> '+
           '<button class="btn" id="ac-qr-go">Save with this reason</button> <button class="btn" id="ac-qr-no">Fix the numbers instead</button>';
         el("ac-qr-go").onclick=function(){ var v=(el("ac-qr-in").value||"").trim(); if(!v){ toast("Write the reason first"); return; }
-          args.qty_reason=v; qbox.remove(); call(args).then(handleResp).catch(function(e){ toast(e && e.message ? e.message : "Failed to save"); refresh(); }); };
+          args.qty_reason=v; qbox.remove(); sendSave(args); };
         el("ac-qr-no").onclick=function(){ qbox.remove(); refresh(); };
         el("b-acdraft").disabled=false; el("b-acsubmit").disabled=false;
         return;
@@ -1041,7 +1070,7 @@
         onAsg(ST.asg);
       }
     }
-    call(args).then(handleResp).catch(function(e){ toast(e && e.message ? e.message : "Failed to save"); refresh(); });
+    sendSave(args);
   }
 
   function refresh(){
@@ -1540,11 +1569,11 @@
   function loadCloseRequests(){
     var b=el("acappr-body"); if(!b) return; b.className="loading"; b.innerHTML="Loading…";
     call({action:"act_close_pending"}).then(function(d){
-      if(d.not_gm){ b.className=""; b.innerHTML='<div class="empty">Only the General Manager sees close requests.</div>'; return; }
+      if(d.not_gm){ b.className=""; b.innerHTML='<div class="empty">Only farm managers and the General Manager see close requests.</div>'; return; }
       var rows=d.pending||[];
       if(!rows.length){ b.className=""; b.innerHTML='<div class="empty">No close requests awaiting you.</div>'; return; }
       b.className="";
-      b.innerHTML='<div class="note" style="margin-bottom:8px">A section head / farm manager has asked to close these plans early. Approving confirms open actuals, caps the plan (target kept), and frees the workers.</div>'
+      b.innerHTML='<div class="note" style="margin-bottom:8px">Plans someone has asked to close early. Each request goes to the plan\'s farm manager, who rates the work and closes it (the GM can step in on any farm). Approving confirms open actuals, caps the plan (target kept), and frees the workers.</div>'
         + fbar(rows,{dates:true,ph:"Search plan, "+TX("top_singular","Farm").toLowerCase()+", "+TX("unit_singular","Block").toLowerCase()+", task…"});
       fwire(b, rows, function(r){
         return {farm:r.farm||"", status:"", date:isodate(r.custom_close_request_date),
@@ -1557,9 +1586,9 @@
            '<td class="n m">'+fmt(r.quantity)+' '+esc(r.uom||"")+'</td>'+
            '<td class="n m">'+fmt(r.fulfilled_qty)+((r.confirmed_qty!=null&&r.confirmed_qty<r.fulfilled_qty)?'<div style="font-size:9px;color:#a06000">'+fmt(r.confirmed_qty)+' confirmed</div>':'')+'</td>'+
            '<td class="n m">'+fmt(r.remaining_qty)+'</td>'+
-           '<td>'+esc(r.custom_close_requested_by||"—")+'<div style="font-size:9px;color:#94a3b8">'+esc(r.custom_close_request_date||"")+'</div></td>'+
+           '<td>'+esc(r.custom_close_requested_by||"—")+'<div style="font-size:9px;color:#94a3b8">'+esc(r.custom_close_request_date||"")+'</div>'+(r.waiting_for?'<div style="font-size:9px;color:#a06000">waiting for '+esc(r.waiting_for==="GM"?"the GM":"the farm manager")+'</div>':'')+'</td>'+
            '<td style="max-width:220px;white-space:normal">'+esc(r.custom_close_reason||"—")+(r.custom_close_request_rating?'<div style="font-size:10px;color:#555">rated '+esc(r.custom_close_request_rating)+'</div>':'')+'</td>'+
-           '<td><div class="ib"><button class="btn solid" data-cl="'+esc(r.name)+'">Approve &amp; close</button><button class="btn" data-clrej="'+esc(r.name)+'">Reject</button></div></td></tr>';
+           '<td><div class="ib"><button class="btn solid" data-cl="'+esc(r.name)+'">'+(r.waiting_for==="Farm Manager"?'Rate &amp; close':'Approve &amp; close')+'</button><button class="btn" data-clrej="'+esc(r.name)+'">Reject</button></div></td></tr>';
       });
       body.innerHTML=h+'</tbody></table>';
       wireExpand(body, 10, function(i){
