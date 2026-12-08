@@ -2627,12 +2627,12 @@
     }).catch(function(e){ b.disabled=false; toast(e.message,"bad"); });
   }
   function pcReason(){ var r=el("pc-reason"); var v=(r&&r.value||"").trim(); if(!v){ toast("Write the reason in the box first","bad"); if(r) r.focus(); } return v; }
-  function pcDo(args, okMsg){
+  function pcDo(args, okMsg, btn){
     args.check=PC.open;
     return call(args, true).then(function(r){
-      if(r.error){ toast(r.error,"bad"); return; }
+      if(r.error){ if(btn) btn.disabled=false; toast(r.error,"bad"); return; }
       toast(okMsg); loadChecks();
-    }).catch(function(e){ toast(e.message,"bad"); });
+    }).catch(function(e){ if(btn) btn.disabled=false; toast(e.message,"bad"); });
   }
   function openCheck(){
     var box=el("pc-open"); if(!box) return;
@@ -2663,7 +2663,7 @@
       h+='</div>';
       if(!PCI.code){ PCI.code=(counts.filter(function(x){ return x.open; })[0]||counts[0]).owner+"|"+(counts.filter(function(x){ return x.open; })[0]||counts[0]).code; }
       var parts=PCI.code.split("|"), shown=iss.filter(function(i){ return i.owner===parts[0] && i.code===parts[1]; });
-      var cls=(shown[0]||{}).cls, mine=shown.length && (me.gm || (parts[0]==="HR"&&me.hr) || (parts[0]!=="GM"&&parts[0]!=="HR"&&(me.hr||(me.fm_farms||[]).indexOf(parts[0])>=0)));
+      var cls=(shown[0]||{}).cls, mine=shown.length && (me.gm || (parts[0]==="GM"&&me.gm_si) || (parts[0]==="HR"&&me.hr) || (parts[0]!=="GM"&&parts[0]!=="HR"&&(me.hr||(me.fm_farms||[]).indexOf(parts[0])>=0)));
       var fixOps={rate_mismatch:[["recompute","Recompute"]], left_but_earning:[["zero","Zero"]], off_crew:[["zero","Zero"]],
         qty_outlier_hard:[["set_qty","Correct qty"],["zero","Zero"]], qty_outlier:[["set_qty","Correct qty"],["zero","Zero"]],
         absent_paid:[["zero","Zero"]], ghost_days:[["zero","Zero"]], presence_confirmed:[["zero","Zero"]], confirmed_absent:[["zero","Zero"]], leave_paid:[["zero","Zero"]], off_paid:[["zero","Zero"]]};
@@ -2673,7 +2673,7 @@
         h+='<div class="pc-bar"><a class="btn sm solid" href="/work-actuals?'+mwq+'&farm='+encodeURIComponent(parts[0])+'" target="_blank" rel="noopener">Open Missing work for '+esc(parts[0])+'</a>'+
            '<span style="font-size:11px;color:var(--mute)">Present (scan or attendance) with no work recorded and no reason given. Enter the work, or say why there was none.</span></div>';
       }
-      if(mine && cls==="ack") h+='<div class="pc-bar"><button class="btn sm good" id="pci-ack">Acknowledge selected</button><label style="font-size:12px"><input type="checkbox" id="pci-all"> select all '+fmt(shown.filter(function(i){return !i.acked;}).length)+'</label><span style="font-size:11px;color:var(--mute)">'+((me.hr||me.gm)?'Reason optional for HR and the GM; logged per row.':'Uses the reason box above; logged per row.')+'</span></div>';
+      if(mine && cls==="ack") h+='<div class="pc-bar"><button class="btn sm good" id="pci-ack">Acknowledge selected</button><label style="font-size:12px"><input type="checkbox" id="pci-all"> select all '+fmt(shown.filter(function(i){return !i.acked;}).length)+'</label><span style="font-size:11px;color:var(--mute)">'+((me.hr||me.gm||me.gm_si)?'Reason optional for HR and the GM; logged per row.':'Uses the reason box above; logged per row.')+'</span></div>';
       h+='<div class="tablewrap"><div class="tablescroll"><table><thead><tr>'+(cls==="ack"&&mine?'<th></th>':'')+'<th>Worker</th><th>Date</th><th>'+esc(TX("top_singular","Farm"))+'</th><th>Record</th><th>Detail</th><th class="n">KES</th><th>State</th><th></th></tr></thead><tbody>';
       shown.forEach(function(i){
         var ops=(fixOps[i.code]||[]).map(function(o){ return o[0]==="set_qty"?
@@ -2693,7 +2693,7 @@
       if(el("pci-ack")) el("pci-ack").onclick=function(){
         // HR and the GM need no reason to acknowledge (a default is logged); a farm manager does
         var r=(el("pc-reason")&&el("pc-reason").value||"").trim();
-        if(!r && !(me.hr||me.gm)){ r=pcReason(); if(!r) return; }
+        if(!r && !(me.hr||me.gm||me.gm_si)){ r=pcReason(); if(!r) return; }
         var keys=[]; box.querySelectorAll("[data-pcis]").forEach(function(x){ if(x.checked) keys.push(x.getAttribute("data-pcis")); });
         if(!keys.length){ toast("Tick the rows to acknowledge","bad"); return; }
         this.disabled=true;
@@ -2888,8 +2888,8 @@
     if(el("pc-fixall")) el("pc-fixall").onclick=function(){ var r=pcReason(); if(!r) return; this.disabled=true;
       var f=PC.farm || (fm.length===1?fm[0]:"");
       pcDo({action:"chk_fix_dup", all:1, farm:f, reason:r}, "Extra copies zeroed and logged"); };
-    if(el("pc-hr")) el("pc-hr").onclick=function(){ this.disabled=true; pcDo({action:"chk_hr_approve"}, "Approved for the GM"); };
-    if(el("pc-gm")) el("pc-gm").onclick=function(){ this.disabled=true; pcDo({action:"chk_gm_approve"}, "Approved: HR can send it to payroll"); };
+    if(el("pc-hr")) el("pc-hr").onclick=function(){ this.disabled=true; pcDo({action:"chk_hr_approve"}, "Approved for the GM", this); };
+    if(el("pc-gm")) el("pc-gm").onclick=function(){ this.disabled=true; pcDo({action:"chk_gm_approve"}, "Approved: HR can send it to payroll", this); };
     if(el("pc-back")) el("pc-back").onclick=function(){ var r=pcReason(); if(!r) return; this.disabled=true; pcDo({action:"chk_send_back", reason:r}, "Sent back to the farm managers"); };
     if(el("pc-close")) el("pc-close").onclick=function(){ var r=pcReason(); if(!r) return; this.disabled=true; pcDo({action:"chk_close_sent", reason:r}, "Closed: unsent days released for a top-up check"); };
     if(el("pc-cancel")) el("pc-cancel").onclick=function(){ var r=pcReason(); if(!r) return; this.disabled=true; pcDo({action:"chk_cancel", reason:r}, "Check cancelled"); };

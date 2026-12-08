@@ -4269,7 +4269,9 @@ def wm_payment(**kwargs):
         def wmi_may(owner):
             """May this person clear an issue owned by `owner`?"""
             if owner == "GM":
-                return pc_gm
+                # the GM's stand-in clears GM issues too: the GM cannot acknowledge
+                # records he approved himself, and somebody must (2026-12-08)
+                return pc_gm or pc_gm_si
             if owner == "HR":
                 return pc_hr
             return pc_hr or (owner in pc_fm)
@@ -4303,7 +4305,7 @@ def wm_payment(**kwargs):
                                     AND we.work_date BETWEEN o.period_from AND o.period_to)
                 GROUP BY ac.farm ORDER BY ac.farm
             """, as_dict=True)
-            out["me"] = {"fm_farms": pc_fm, "approve_farms": pc_fm_appr, "hr": pc_hr, "gm": pc_gm,
+            out["me"] = {"fm_farms": pc_fm, "approve_farms": pc_fm_appr, "hr": pc_hr, "gm": pc_gm, "gm_si": 1 if pc_gm_si else 0,
                          "can_send": CAN_SEND, "gate": PC_GATE, "user": frappe.session.user}
 
         elif action == "chk_create":
@@ -4452,7 +4454,7 @@ def wm_payment(**kwargs):
                 fields=["name", "kind", "employee", "employee_name", "work_date", "farm", "kept_actuals",
                         "zeroed_actuals", "amount_before", "payments", "fixed_by", "fixed_at", "reason"],
                 order_by="fixed_at desc", limit=500)
-            out["me"] = {"fm_farms": pc_fm, "approve_farms": pc_fm_appr, "hr": pc_hr, "gm": pc_gm,
+            out["me"] = {"fm_farms": pc_fm, "approve_farms": pc_fm_appr, "hr": pc_hr, "gm": pc_gm, "gm_si": 1 if pc_gm_si else 0,
                          "can_send": CAN_SEND, "gate": PC_GATE}
             # paid on an Absent day holds the farm's approval when "never record work on a
             # day marked Absent" is on (it is then a "block" issue, see WMI_CLASS); the
@@ -4610,6 +4612,14 @@ def wm_payment(**kwargs):
                     herr = (str(len(dl)) + " duplicate day(s), " + str(len(uf)) + " unfinished record(s) and " +
                             str(len(oi)) + " open issue(s) are still in these dates. Fix or acknowledge them, "
                             "or send the check back.")
+                    # say so when the blocker is the approver's own records: he cannot clear them
+                    own = [i for i in oi if i["code"] in ("self_approved", "approval_gap") and frappe.session.user in
+                           frappe.db.get_value("Work Management Actuals", i["doc"],
+                                               ["entered_by", "owner", "fm_approved_by", "hr_approved_by", "gm_approved_by"])]
+                    if own:
+                        herr += (" " + str(len(own)) + " of the open issues are on records you entered or approved, so "
+                                 "you cannot acknowledge them: ask " + ("HR or the GM" if is_hr_step else
+                                 "the GM's stand-in") + " to acknowledge them, or send the check back.")
             if herr:
                 out["error"] = herr
             elif is_hr_step:
@@ -4710,7 +4720,7 @@ def wm_payment(**kwargs):
             out["counts"] = [counts[k] for k in sorted(counts.keys())]
             out["issues"] = iss[:1500]
             out["issues_total"] = len(iss)
-            out["me"] = {"fm_farms": pc_fm, "hr": pc_hr, "gm": pc_gm}
+            out["me"] = {"fm_farms": pc_fm, "hr": pc_hr, "gm": pc_gm, "gm_si": 1 if pc_gm_si else 0}
 
         elif action == "chk_ack":
             ak_code = frappe.form_dict.get("code")
@@ -4720,11 +4730,13 @@ def wm_payment(**kwargs):
                 ak_err = "This check is " + pc.status + "."
             # HR and the GM acknowledge without typing a reason (the user, 2026-11-30): a
             # default naming the step is logged. A farm manager still says why.
-            elif not pc_reason and not (pc_hr or pc_gm):
+            elif not pc_reason and not (pc_hr or pc_gm or pc_gm_si):
                 ak_err = "Say why (it is logged with the acknowledgement)."
             elif not ak_keys or ak_code not in WMI_CLASS or WMI_CLASS[ak_code][0] != "ack":
                 ak_err = "Pick the issues to acknowledge."
-            ak_reason = pc_reason or ("Acknowledged by the GM" if pc_gm else "Acknowledged by HR")
+            ak_reason = pc_reason or ("Acknowledged by the GM" if pc_gm else
+                                      ("Acknowledged by the GM's stand-in" if (pc_gm_si and ak_code in WMI_CLASS
+                                       and WMI_CLASS[ak_code][1] == "GM") else "Acknowledged by HR"))
             ak_now = {}
             if not ak_err:
                 for i in wmi_issues(pc, None, ak_keys):
