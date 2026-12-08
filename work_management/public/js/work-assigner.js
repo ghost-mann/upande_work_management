@@ -97,7 +97,7 @@
     var dlg=el("wa-subdialog");
     var title = isGm ? "Close plan now" : "Request close";
     var desc = isGm
-      ? "Rate the work done. This finalises any open draft actuals to Confirmed and caps the plan (target kept for reporting). A reason is required."
+      ? "Rate the work done. Open draft actuals are sent for approval (your close is the farm manager step on your own farm; HR and the GM still approve) and the plan is capped (target kept for reporting). A reason is required."
       : "This sends a close request to the farm manager, who rates the work and closes the plan. Entry stays open until then. A reason is required.";
     dlg.innerHTML =
       '<div style="background:#fff;max-width:440px;width:92%;border:2px solid var(--ink)">'+

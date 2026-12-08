@@ -2607,8 +2607,8 @@ def wm_actuals(**kwargs):
     # ---------------------------------------------------------------------
     # ACTION: act_close_confirm  (POST) — GM closes (instant, or approving a request)
     # params: plan (or assignment), reason (required if none stored yet)
-    # Finalises any open Draft/Rejected actuals on the plan to Confirmed,
-    # then marks the plan Closed. Target qty is KEPT; fulfilled/remaining refreshed.
+    # Moves the plan's open actuals into the normal approval chain (never straight to
+    # Confirmed: 2026-12-08), then marks the plan Closed. Target qty is KEPT; fulfilled/remaining refreshed.
     # ---------------------------------------------------------------------
     elif action == "act_close_confirm":
         plan = frappe.form_dict.get("plan")
@@ -2643,10 +2643,19 @@ def wm_actuals(**kwargs):
         if err:
             out["error"] = err
         else:
-            # 1) finalise any OPEN (Draft/Rejected) actuals on this plan's assignments to Confirmed.
+            # 1) put the plan's OPEN actuals into the normal approval chain. An early close
+            #    used to confirm them all at once with only the closer's name on them, so
+            #    work went from the clerk straight to "GM approved" with no farm manager or
+            #    HR step, and every payroll check then flagged it (the user, 2026-12-08:
+            #    "stop the clerks sending straight to GM approval"). Now:
+            #    - a Draft is submitted (below target is fine: the plan is closed);
+            #    - when the farm's own farm manager closes, that is their farm manager step
+            #      on every record waiting for it (not on one they entered themselves),
+            #      scored with the close rating;
+            #    - everything then waits for HR and the GM as usual.
             #    We only touch docs that actually have quantity; empty drafts are left alone.
-            # A missing-day record (missing_work_fix) is left to its own approvers until it
-            # reaches the GM: every fix passes the farm manager, HR and the GM (2026-11-23).
+            # A missing-day record (missing_work_fix) is left to its own approvers
+            # (2026-11-23).
             open_acts = frappe.db.sql("""
                 SELECT ac.name nm, ac.total_actual_qty q, ac.docstatus ds, ac.workflow_state ws
                 FROM `tabWork Management Actuals` ac
@@ -2656,9 +2665,13 @@ def wm_actuals(**kwargs):
                         ac.workflow_state IN ('Draft','Rejected','Pending Farm Manager','Pending HR Head','Pending GM')
                         OR (ac.workflow_state = 'CONFIRMED' AND ac.docstatus = 0)
                       )
-                  AND NOT (IFNULL(ac.missing_work_fix, 0) = 1 AND ac.workflow_state != 'Pending GM')
+                  AND IFNULL(ac.missing_work_fix, 0) = 0
             """, (plan,), as_dict=True)
+            close_farm = frappe.db.get_value("Work Management Planner", plan, "farm")
+            close_as_fm = 1 if (close_farm and str(close_farm).strip() in wmg_fm) else 0
             finalised = 0
+            close_submitted = 0
+            close_fm_stepped = 0
             close_skipped = []
             for ar in open_acts:
                 if frappe.utils.flt(ar.q) <= 0:
@@ -2679,23 +2692,33 @@ def wm_actuals(**kwargs):
                 if wmg_doc_err(ar.nm):
                     close_skipped.append(ar.nm)
                     continue
-                # The doctype has a Workflow that only allows Pending GM -> CONFIRMED. There is NO
-                # Draft/Rejected/Pending* -> CONFIRMED transition, so doc.save() with a CONFIRMED state
-                # raises WorkflowPermissionError. A close is an explicit GM override, so we set the
-                # final state + docstatus DIRECTLY at the DB level, bypassing the workflow engine.
-                # This also confirms below-target work (the whole point of an early close).
-                frappe.db.set_value("Work Management Actuals", ar.nm, "workflow_state", "CONFIRMED", update_modified=False)
-                frappe.db.set_value("Work Management Actuals", ar.nm, "docstatus", 1, update_modified=False)
-                # child rows must carry the same docstatus as the parent submitted doc
-                for kid in frappe.db.get_all("Work Actuals Employee", filters={"parent": ar.nm}, pluck="name"):
-                    frappe.db.set_value("Work Actuals Employee", kid, "docstatus", 1, update_modified=False)
-                try:
-                    frappe.db.set_value("Work Management Actuals", ar.nm, "gm_approved_by", frappe.session.user, update_modified=False)
-                    frappe.db.set_value("Work Management Actuals", ar.nm, "gm_approval_date", frappe.utils.today(), update_modified=False)
-                    frappe.db.set_value("Work Management Actuals", ar.nm, "custom_closed_early", 1, update_modified=False)
-                    frappe.db.set_value("Work Management Actuals", ar.nm, "custom_close_reason", use_reason, update_modified=False)
-                except Exception:
-                    pass
+                # Written directly (as act_submit and the approval steps do): the doctype's
+                # workflow has no Draft -> Pending transition a below-target record may take.
+                cl_ws = ar.ws
+                if cl_ws == "CONFIRMED":
+                    # already through every step, only never submitted: finish it
+                    wmg_finalise(ar.nm, "CONFIRMED")
+                    finalised = finalised + 1
+                    continue
+                if cl_ws == "Draft":
+                    cl_ws = STAGE_NEXT["actuals_submit"]
+                    frappe.db.set_value("Work Management Actuals", ar.nm, "workflow_state", cl_ws, update_modified=False)
+                    close_submitted = close_submitted + 1
+                frappe.db.set_value("Work Management Actuals", ar.nm, {"custom_closed_early": 1,
+                    "custom_close_reason": use_reason}, update_modified=False)
+                cl_by = frappe.db.get_value("Work Management Actuals", ar.nm, ["entered_by", "owner"], as_dict=True) or {}
+                if (close_as_fm and STAGE_ON["actuals_farm_manager"] and cl_ws == STAGE_STATE["actuals_farm_manager"]
+                        and frappe.session.user != (cl_by.get("entered_by") or cl_by.get("owner"))):
+                    cl_ws = STAGE_NEXT["actuals_farm_manager"]
+                    frappe.db.set_value("Work Management Actuals", ar.nm, {"workflow_state": cl_ws,
+                        "quality_score": gm_rating, "quality_note": gm_rnote or None,
+                        "fm_approved_by": frappe.session.user, "fm_approval_date": frappe.utils.today()},
+                        update_modified=False)
+                    frappe.get_doc("Work Management Actuals", ar.nm).add_comment("Comment",
+                        "Farm Manager approved by closing the plan early. Quality: " + gm_rating +
+                        (" -- " + gm_rnote if gm_rnote else ""))
+                    wmg_finalise(ar.nm, cl_ws)
+                    close_fm_stepped = close_fm_stepped + 1
                 finalised = finalised + 1
             # 2) recompute fulfilled/remaining from CONFIRMED actuals (target kept as-is)
             conf = frappe.db.sql("""
@@ -2768,6 +2791,8 @@ def wm_actuals(**kwargs):
             out["plan"] = plan
             out["close_state"] = "Closed"
             out["finalised_actuals"] = finalised
+            out["submitted_drafts"] = close_submitted
+            out["fm_step_taken"] = close_fm_stepped
             out["skipped_duplicates"] = close_skipped
             out["workers_released"] = released
             out["fulfilled_qty"] = fulfilled

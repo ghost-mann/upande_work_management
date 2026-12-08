@@ -554,7 +554,7 @@
       }
       if(d.can_close_now){
         // the plan's farm manager (or the GM, as backup) closes at once with a rating (2026-12-07)
-        box.innerHTML=head+'<div style="font-size:11px;color:#555;margin-bottom:8px">'+esc(pctTxt)+'. You can close this plan immediately: rate the work done, any open draft is finalised and the remaining target is capped.</div>'+
+        box.innerHTML=head+'<div style="font-size:11px;color:#555;margin-bottom:8px">'+esc(pctTxt)+'. You can close this plan immediately: rate the work done, any open draft is sent for approval and the remaining target is capped.</div>'+
           '<button type="button" class="btn solid" id="ac-close-now">Close plan now</button>';
         el("ac-close-now").onclick=function(){ openCloseModal(true, ""); };
       } else if(d.can_request){
@@ -576,9 +576,9 @@
     ST._planAct=null;
     el("ac-close-title").textContent = fmApprove ? "Rate & close" : (isGm ? "Close plan now" : "Request close");
     el("ac-close-desc").textContent = fmApprove
-      ? "A section head asked to close this plan. Rate the work done: approving finalises open draft actuals to Confirmed, caps the plan (target kept) and frees the workers."
+      ? "A section head asked to close this plan. Rate the work done: approving sends open draft actuals for approval (HR and the GM still approve them), caps the plan (target kept) and frees the workers."
       : isGm
-      ? "Rate the work done. This finalises any open draft actuals to Confirmed and caps the plan (target kept for reporting). A reason is required."
+      ? "Rate the work done. Open draft actuals are sent for approval (your close is the farm manager step on your own farm; HR and the GM still approve) and the plan is capped (target kept for reporting). A reason is required."
       : ST._closeToFm
       ? "This sends a close request to the farm manager, who rates the work and closes the plan. Entry stays open until then. A reason is required."
       : "This sends a close request to the GM. Entry stays open until they confirm. A reason is required.";
@@ -614,7 +614,7 @@
       desc:"The plan stays open and entry carries on. Whoever asked sees that it was rejected, and your reason.",
       done:"Close request rejected", reload:function(){ loadCloseRequests(); }},
     reopen: {action:"act_reopen", title:"Reopen plan", go:"Reopen plan",
-      desc:"The plan opens for entry again. Actuals the close confirmed stay confirmed, and released workers stay released — re-add anyone still needed with Add crew.",
+      desc:"The plan opens for entry again. Actuals the close sent for approval stay in the approval chain, and released workers stay released — re-add anyone still needed with Add crew.",
       done:"Plan reopened", reload:function(){ loadClosedPlans(); }}
   };
   function openPlanModal(kind, plan, presetReason, presetRating){
@@ -657,7 +657,7 @@
       if(d.error){ toast("Error: "+d.error); el("ac-close-go").disabled=false; return; }
       closeCloseModal();
       if(ST._closeIsGm){
-        toast("Plan closed — "+fmt(d.finalised_actuals||0)+" actuals finalised · "+fmt(d.fulfilled_qty)+"/"+fmt(d.target_qty)+" done");
+        toast("Plan closed — "+fmt(d.finalised_actuals||0)+" actuals sent on for approval"+(d.fm_step_taken?" ("+fmt(d.fm_step_taken)+" approved by you as farm manager)":"")+" · "+fmt(d.fulfilled_qty)+"/"+fmt(d.target_qty)+" done");
       } else {
         toast("Close request sent to the "+(d.sent_to==="Farm Manager"?"farm manager":"GM"));
       }
