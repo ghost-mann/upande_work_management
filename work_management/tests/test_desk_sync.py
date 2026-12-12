@@ -536,3 +536,24 @@ class TestTheTileIsNotAFolder(unittest.TestCase):
 
 	def test_the_tile_itself_is_never_dropped(self):
 		self.assertEqual(desk.child_icons_to_drop([{"name": "Work Management", "parent_icon": "Work Management"}]), [])
+
+	def test_installing_any_app_tidies_the_tile_again(self):
+		"""Frappe regenerates every icon after ANY app install, not only on migrate
+		(kaitet-group, 2026-12-12 01:00): the hook must be registered and drop them."""
+		from unittest import mock
+
+		from work_management import hooks
+
+		self.assertEqual(hooks.after_app_install, "work_management.desk.after_app_install")
+		self.assertTrue(callable(getattr(desk, hooks.after_app_install.rsplit(".", 1)[1])))
+		rows = [{"name": "Work Delivery", "parent_icon": "Work Management"}]
+		db = mock.MagicMock()  # frappe.db is a site-local proxy; replace it outright
+		with (
+			mock.patch.object(desk.frappe, "db", new=db),
+			mock.patch.object(desk.frappe, "get_all", return_value=rows),
+			mock.patch.object(desk.frappe, "delete_doc") as delete_doc,
+		):
+			db.exists.return_value = True
+			desk.after_app_install("some_other_app")
+		delete_doc.assert_called_once_with("Desktop Icon", "Work Delivery", force=True, ignore_permissions=True)
+		db.commit.assert_called_once()

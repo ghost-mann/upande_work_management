@@ -432,6 +432,23 @@ def drop_child_icons():
 		frappe.delete_doc("Desktop Icon", name, force=True, ignore_permissions=True)
 
 
+def after_app_install(app_name=None):
+	"""Undo the folder Frappe makes of our tile whenever ANY app is installed.
+
+	Frappe's own after_app_install hook (auto_generate_icons_and_sidebar) reruns
+	create_desktop_icons() for the whole site, not just the new app, and files
+	Work Delivery/Planning/Payments/Setup under our tile again. Migrate is not
+	involved, so ensure_desktop_icon() never got the chance to tidy up: on
+	kaitet-group an install at 01:00 on 2026-12-12 turned the tile back into a
+	folder of grey squares overnight. Frappe's hook is registered first, so this
+	one runs after it.
+	"""
+	if not frappe.db.exists("DocType", "Desktop Icon"):
+		return  # v15
+	drop_child_icons()
+	frappe.db.commit()
+
+
 # What the app decides about its tile. Everything else on a saved entry -- hidden,
 # idx, parent_icon -- is the user's arrangement and is never touched.
 LAYOUT_OWNED = ("label", "icon_type", "link_type", "link", "link_to", "logo_url", "app",

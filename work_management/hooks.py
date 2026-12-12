@@ -152,6 +152,11 @@ scheduler_events = {
 after_install = "work_management.install.after_install"
 before_install = "work_management.install.before_install"
 
+# Installing any app makes Frappe regenerate every desktop icon, which files our
+# sub-workspaces under the tile and turns it into a folder -- see
+# desk.after_app_install.
+after_app_install = "work_management.desk.after_app_install"
+
 # Takes back any doctype the site owns as a custom one (it deploys nowhere, and
 # migrate says nothing about it), reseeds the approval stage catalogue and
 # regenerates the five workflows from it, relabels the desk from the taxonomy
