@@ -8,6 +8,11 @@
   "sb_general",
   "default_company",
   "block_exclude",
+  "sb_holiday_pay",
+  "holiday_double_pay",
+  "holiday_pay_multiplier",
+  "holiday_pay_from",
+  "national_holiday_list",
   "tab_farms",
   "farms_section",
   "farms_restrict",
@@ -907,12 +912,44 @@
    "default": "1",
    "label": "Never record work on a day marked Absent",
    "description": "On: actuals for a worker marked Absent that day are refused outright -- no override, not even the farm manager's -- and any already recorded must be fixed in the payroll check before payroll. Correct the attendance first if they did work. Off: an Absent day needs the farm manager's logged override."
+  },
+  {
+   "fieldname": "sb_holiday_pay",
+   "fieldtype": "Section Break",
+   "label": "Holiday pay"
+  },
+  {
+   "fieldname": "holiday_double_pay",
+   "fieldtype": "Check",
+   "default": "0",
+   "label": "Pay double on national holidays",
+   "description": "On: a worker who worked on a national holiday is paid the holiday multiplier times the day's pay. Off: holidays pay as any other day."
+  },
+  {
+   "fieldname": "holiday_pay_multiplier",
+   "fieldtype": "Float",
+   "default": "2",
+   "label": "Holiday pay multiplier",
+   "description": "What the day's pay is multiplied by on a national holiday, for example 2 for double pay."
+  },
+  {
+   "fieldname": "holiday_pay_from",
+   "fieldtype": "Date",
+   "label": "Holiday pay applies from",
+   "description": "Holiday pay applies to days on or after this date. Earlier holidays are marked Before start date and not changed."
+  },
+  {
+   "fieldname": "national_holiday_list",
+   "fieldtype": "Link",
+   "options": "Holiday List",
+   "label": "National holiday list",
+   "description": "The Holiday List whose dates count as national holidays for holiday pay."
   }
  ],
  "idx": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-30 13:58:09.847749",
+ "modified": "2026-12-12 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Work Management",
  "name": "Work Management Settings",

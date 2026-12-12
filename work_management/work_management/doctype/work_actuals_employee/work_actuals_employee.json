@@ -21,7 +21,14 @@
   "custom_reviewed_at",
   "payroll_check",
   "qty_flag",
-  "presence_confirmed_by"
+  "presence_confirmed_by",
+  "holiday_base",
+  "holiday_extra",
+  "holiday_status",
+  "holiday_name",
+  "holiday_decided_by",
+  "holiday_decision_note",
+  "holiday_changed_at"
  ],
  "fields": [
   {
@@ -142,12 +149,62 @@
    "read_only": 1,
    "no_copy": 1,
    "description": "No scan or attendance when the work was saved: who confirmed the worker was there, and when. HR checks it in the payroll check."
+  },
+  {
+   "fieldname": "holiday_base",
+   "fieldtype": "Currency",
+   "label": "Holiday base pay",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "The day's pay before any holiday extra."
+  },
+  {
+   "fieldname": "holiday_extra",
+   "fieldtype": "Currency",
+   "label": "Holiday extra pay",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "What the holiday rule added on top of the base pay."
+  },
+  {
+   "fieldname": "holiday_status",
+   "fieldtype": "Select",
+   "label": "Holiday status",
+   "options": "\nDoubled\nNo scan — not doubled\nHR approved double\nHR refused double\nBefore start date",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "holiday_name",
+   "fieldtype": "Data",
+   "label": "Holiday",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "holiday_decided_by",
+   "fieldtype": "Link",
+   "label": "Holiday decided by",
+   "options": "User",
+   "no_copy": 1
+  },
+  {
+   "fieldname": "holiday_decision_note",
+   "fieldtype": "Small Text",
+   "label": "Holiday decision note",
+   "no_copy": 1
+  },
+  {
+   "fieldname": "holiday_changed_at",
+   "fieldtype": "Datetime",
+   "label": "Holiday changed at",
+   "no_copy": 1
   }
  ],
  "idx": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-11-19 12:00:00.000000",
+ "modified": "2026-12-12 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Work Management",
  "name": "Work Actuals Employee",
