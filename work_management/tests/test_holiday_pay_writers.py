@@ -165,3 +165,41 @@ class TestDeskSave(unittest.TestCase):
 			duplicate_guard.recompute(doc)
 		self.assertEqual(row.holiday_base, 450)
 		self.assertEqual(row.amount, 900)
+
+
+ACT = (ROOT / "api" / "actuals.py").read_text()
+
+
+class TestActualsScreenSave(unittest.TestCase):
+	"""The Actuals screen rebuilds a record's rows on every save."""
+
+	def test_hr_decisions_survive_the_rebuild(self):
+		self.assertGreaterEqual(ACT.count("hp_keep = wm_hp_keep(d)"), 2)
+		i = ACT.index('row = d.append("employees", {})')
+		chunk = ACT[i:i + 1600]
+		self.assertIn("hp_keep.get(", chunk)
+		self.assertIn("row.holiday_status", chunk)
+		self.assertIn("row.holiday_decided_by", chunk)
+
+	def test_pay_change_compares_settled_totals(self):
+		i = ACT.index("if ep_before and abs(")
+		chunk = ACT[i - 700:i]
+		self.assertIn('d.total_payment = frappe.db.get_value("Work Management Actuals", d.name, "total_payment")', chunk)
+
+	def test_screen_gets_the_settled_total(self):
+		i = ACT.index('out["total_payment"] =')
+		self.assertIn('frappe.db.get_value("Work Management Actuals", d.name, "total_payment")', ACT[i:i + 200])
+
+
+class TestHolidayListAssignment(unittest.TestCase):
+	HLA = {"E1": [("2026-12-01", "Emp Assigned"), ("2026-01-01", "Old Assigned")],
+		"Kaitet Ltd.": [("2026-11-25", "Co Assigned")]}
+
+	def test_assignment_wins_like_hrms(self):
+		f = holiday_pay._list_for
+		self.assertEqual(f("E1", "Kaitet Ltd.", "2026-12-12", "Own", "Co", "S", self.HLA), "Emp Assigned")
+		self.assertEqual(f("E1", "Kaitet Ltd.", "2026-11-30", "Own", "Co", "S", self.HLA), "Old Assigned")
+		self.assertEqual(f("E2", "Kaitet Ltd.", "2026-12-12", "Own", "Co", "S", self.HLA), "Co Assigned")
+		self.assertEqual(f("E2", "Kaitet Ltd.", "2026-11-01", "Own", "Co", "S", self.HLA), "Own")
+		self.assertEqual(f("E2", "Other", "2026-12-12", None, None, "S", self.HLA), "S")
+		self.assertEqual(f("E2", "Other", "2026-12-12", None, None, None, {}), None)

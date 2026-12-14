@@ -443,6 +443,17 @@ def wm_actuals(**kwargs):
         return ""
 
 
+    def wm_hp_keep(d):
+        """HR's holiday double-pay decisions on a record's rows, by worker and day: the
+        screen rebuilds every row on save and must not drop them (holiday_pay.py)."""
+        keep = {}
+        for r in d.get("employees") or []:
+            if r.get("holiday_status") in ("HR approved double", "HR refused double"):
+                keep[str(r.employee) + "|" + str(r.work_date)[:10]] = [r.holiday_status, r.holiday_decided_by,
+                                                                       r.holiday_decision_note]
+        return keep
+
+
     def wmg_doc_err(docname):
         """wmg_guard_err() and the plan cap for a saved actuals record, as it stands."""
         h = frappe.db.get_value("Work Management Actuals", docname, ["assignment", "farm"], as_dict=True)
@@ -1737,12 +1748,15 @@ def wm_actuals(**kwargs):
                 # heads, farm managers) can save. Scoped to this action only.
                 frappe.flags.ignore_permissions = True
                 is_new = 0
+                hp_keep = {}
                 if editing_pending:
                     # approver updates the pending doc in place, KEEPING its workflow_state
                     d = frappe.get_doc("Work Management Actuals", edit_doc)
+                    hp_keep = wm_hp_keep(d)
                     d.set("employees", [])
                 elif existing:
                     d = frappe.get_doc("Work Management Actuals", existing[0])
+                    hp_keep = wm_hp_keep(d)
                     d.set("employees", [])
                 else:
                     d = frappe.new_doc("Work Management Actuals")
@@ -1835,6 +1849,11 @@ def wm_actuals(**kwargs):
                         row.presence_confirmed_by = pres_used[(emp, str(wdate))]
                     row.count_in_payroll = in_pay
                     row.amount = amt
+                    hp_k = hp_keep.get(str(emp) + "|" + str(wdate)[:10])
+                    if hp_k:
+                        row.holiday_status = hp_k[0]
+                        row.holiday_decided_by = hp_k[1]
+                        row.holiday_decision_note = hp_k[2]
                     if (emp, str(wdate)) in wmg_qty_flagged:
                         row.qty_flag = (wmg_qty_flagged[(emp, str(wdate))] + ". Reason: " + wmg_qty_reason +
                                         " (" + frappe.session.user + ")")[:500]
@@ -1972,6 +1991,8 @@ def wm_actuals(**kwargs):
                         # keep the current workflow_state (approver edit-in-place) -- unless the
                         # pay changed after somebody approved it: then it starts again
                         d.save(ignore_permissions=True)
+                        # the save hook has applied holiday double pay: compare like with like
+                        d.total_payment = frappe.db.get_value("Work Management Actuals", d.name, "total_payment")
                         if ep_before and abs(frappe.utils.flt(d.total_payment) - frappe.utils.flt(ep_before.total_payment)) > 0.5 \
                                 and (ep_before.fm_approved_by or ep_before.hr_approved_by) \
                                 and ep_before.workflow_state != STAGE_STATE["actuals_farm_manager"]:
@@ -2044,7 +2065,7 @@ def wm_actuals(**kwargs):
                         out["attendance_requests"] = ar_made
                     out["name"] = d.name
                     out["workflow_state"] = d.workflow_state
-                    out["total_payment"] = d.total_payment
+                    out["total_payment"] = frappe.db.get_value("Work Management Actuals", d.name, "total_payment")
                     out["payroll_people"] = d.payroll_people
                     out["actual_people"] = d.actual_people
                     out["total_actual_qty"] = d.total_actual_qty

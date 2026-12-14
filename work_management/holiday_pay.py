@@ -1,8 +1,9 @@
 """Double pay for work on a national holiday.
 
 Work on a national holiday (a Holiday row with weekly_off = 0 on the worker's
-holiday list, else the company default list, else the list in Work Management
-Settings) pays `holiday_pay_multiplier` times what the day earned, from
+holiday list: their Holiday List Assignment, else their company's, else
+Employee.holiday_list, else the company default, else the list in Work
+Management Settings) pays `holiday_pay_multiplier` times what the day earned, from
 `holiday_pay_from` on, when the worker scanned in that day or HR approved it.
 Every paid row kind doubles: task, hourly (incl. 12-hour guard shifts) and the
 387 day pay, as long as it counts in payroll.
@@ -127,14 +128,50 @@ def _open_rows(date_from, date_to, employees=None):
 			"emps": tuple(employees or ()) or ("",)}, as_dict=True)
 
 
+def _hla():
+	"""Submitted Holiday List Assignments: {assigned_to: [(from_date, list), ...] newest first}.
+	HRMS v16 resolves a worker's list through these (employee, then company), and
+	so does payroll."""
+	if not frappe.db.exists("DocType", "Holiday List Assignment"):
+		return {}
+	out = {}
+	for a in frappe.db.sql("""SELECT assigned_to, holiday_list, from_date FROM `tabHoliday List Assignment`
+			WHERE docstatus = 1 ORDER BY from_date DESC""", as_dict=True):
+		out.setdefault(a.assigned_to, []).append((str(a.from_date)[:10], a.holiday_list))
+	return out
+
+
+def _assigned(hla, assigned_to, day):
+	for from_date, lst in hla.get(assigned_to) or []:
+		if from_date <= day:
+			return lst
+	return None
+
+
+def _list_for(employee, company, day, employee_list, company_default, settings_list, hla):
+	"""The worker's holiday list on `day`: their Holiday List Assignment, else their
+	company's (as HRMS resolves it), else Employee.holiday_list, else the company
+	default, else the list in Work Management Settings."""
+	return (_assigned(hla, employee, day) or _assigned(hla, company, day)
+		or holiday_list_for(employee_list, company_default, settings_list))
+
+
 def _holidays_by_employee(employees, date_from, date_to, national_list):
 	"""{employee: {date: holiday name}} for national holidays on each worker's list."""
 	if not employees:
 		return {}
+	dates = _national_dates(date_from, date_to)
+	if not dates:
+		return {}
 	emp_rows = frappe.db.sql("""SELECT name, holiday_list, company FROM `tabEmployee` WHERE name IN %s""",
 		(tuple(employees),), as_dict=True)
 	co_default = dict(frappe.db.sql("""SELECT name, default_holiday_list FROM `tabCompany`"""))
-	list_of = {e.name: holiday_list_for(e.holiday_list, co_default.get(e.company), national_list) for e in emp_rows}
+	hla = _hla()
+	list_of = {}
+	for e in emp_rows:
+		for d in dates:
+			list_of[(e.name, d)] = _list_for(e.name, e.company, d, e.holiday_list, co_default.get(e.company),
+				national_list, hla)
 	lists = tuple({v for v in list_of.values() if v})
 	by_list = {}
 	if lists:
@@ -143,7 +180,12 @@ def _holidays_by_employee(employees, date_from, date_to, national_list):
 				(lists, date_from, date_to), as_dict=True):
 			name = frappe.utils.strip_html(h.description or "").strip()[:140] or "Public holiday"
 			by_list.setdefault(h.parent, {})[str(h.holiday_date)] = name
-	return {e: by_list.get(lst, {}) for e, lst in list_of.items()}
+	out = {}
+	for (emp, d), lst in list_of.items():
+		name = by_list.get(lst, {}).get(d)
+		if name:
+			out.setdefault(emp, {})[d] = name
+	return out
 
 
 def _scans(employees, date_from, date_to):
