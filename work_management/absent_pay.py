@@ -24,6 +24,8 @@ check still raises it.
 
 import frappe
 
+from work_management import holiday_pay
+
 ISSUE = "absent_paid"
 TAG = "Auto: day marked Absent"
 # A day someone put the pay back on (to verify it, or because management decided
@@ -66,7 +68,7 @@ def _retotal(parent):
 def zero_day(employee, day, why=None):
 	"""Set unpaid pay on `day` to 0 for `employee`. Returns the rows changed."""
 	rows = frappe.db.sql("""
-		SELECT we.name, we.parent, we.actual_quantity, we.amount, we.employee_name, ac.farm
+		SELECT we.name, we.parent, we.actual_quantity, we.amount, we.holiday_extra, we.employee_name, ac.farm
 		FROM `tabWork Actuals Employee` we
 		INNER JOIN `tabWork Management Actuals` ac ON ac.name = we.parent
 		WHERE we.parenttype = 'Work Management Actuals' AND we.employee = %s AND we.work_date = %s
@@ -94,11 +96,14 @@ def zero_day(employee, day, why=None):
 		fx.work_date = day
 		fx.farm = r.farm
 		fx.qty_before = frappe.utils.flt(r.actual_quantity)
-		fx.amount_before = frappe.utils.flt(r.amount)
+		# the base pay, without any holiday extra: restore writes it back and the
+		# holiday rule adds the extra again (never twice)
+		fx.amount_before = frappe.utils.flt(r.amount) - frappe.utils.flt(r.get("holiday_extra"))
 		fx.fixed_by = frappe.session.user
 		fx.fixed_at = frappe.utils.now()
 		fx.reason = TAG + (" (" + why + ")" if why else "") + ". Pay set to 0; quantity kept."
 		fx.insert(ignore_permissions=True)
+	holiday_pay.settle(str(day)[:10], str(day)[:10], [employee])
 	return rows
 
 
@@ -122,6 +127,8 @@ def restore_day(employee, day, why=None):
 			(f.reason or "") + " Restored " + frappe.utils.now()[:16] + ": " + (why or "the Absent record was cancelled") + ".",
 			update_modified=False)
 		back.append(f.zeroed_row)
+	if back:
+		holiday_pay.settle(str(day)[:10], str(day)[:10], [employee])
 	return back
 
 

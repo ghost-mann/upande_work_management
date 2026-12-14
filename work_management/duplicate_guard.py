@@ -57,7 +57,9 @@ def recompute(doc):
 		if qty < 0:
 			frappe.throw(_("A quantity cannot be negative ({0} on {1}).").format(row.employee, row.work_date))
 		want = round(qty * rate, 2) if row.count_in_payroll else 0.0
-		have = float(row.amount or 0)
+		# holiday double pay (holiday_pay.py) sits on top of quantity x rate
+		extra = float(row.get("holiday_extra") or 0)
+		have = float(row.amount or 0) - extra
 		if abs(have - want) > max(0.01, 0.01 * want):
 			# a rate recalculation prices rows by the period in force on their date
 			# without changing the record's rate: that amount stands too
@@ -65,6 +67,11 @@ def recompute(doc):
 			want2 = round(qty * prate, 2) if (row.count_in_payroll and prate) else want
 			if abs(have - want2) > max(0.01, 0.01 * want2):
 				row.amount = want
+				if extra:
+					# keep the extra in proportion; holiday_pay.settle() re-checks it on update
+					row.holiday_extra = round(want * extra / have, 2) if have > 0 else 0.0
+					row.holiday_base = want
+					row.amount = round(want + row.holiday_extra, 2)
 		total_qty += qty
 		total_pay += float(row.amount or 0)
 	doc.total_actual_qty = total_qty

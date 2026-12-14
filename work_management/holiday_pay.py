@@ -203,6 +203,42 @@ def settle(date_from, date_to, employees=None):
 	return {"rows": changed, "extra": round(delta, 2)}
 
 
+def reprice(row, base):
+	"""Give a row a new base pay and keep its holiday extra in proportion, so
+	a screen that re-prices pay (rate revaluation, a quantity edit, a payroll
+	check fix) never drops or doubles the extra. Works on rows inside a payment
+	run too, which settle() leaves alone. Returns the new amount."""
+	base = round(_num(base), 2)
+	cur = frappe.db.get_value("Work Actuals Employee", row, ["amount", "holiday_extra"], as_dict=True)
+	if not cur:
+		return base
+	extra = _num(cur.holiday_extra)
+	if abs(extra) < 0.005:
+		frappe.db.set_value("Work Actuals Employee", row, {"amount": base}, update_modified=False)
+		return base
+	old_base = _num(cur.amount) - extra
+	new_extra = round(base * extra / old_base, 2) if old_base > 0 else 0.0
+	total = round(base + new_extra, 2)
+	frappe.db.set_value("Work Actuals Employee", row, {"amount": total, "holiday_base": base,
+		"holiday_extra": new_extra}, update_modified=False)
+	return total
+
+
+def settle_rows(rows):
+	"""settle() for the worker-days of these Work Actuals Employee rows: for
+	screens that just rewrote their pay (rate revaluation, a quantity edit, a
+	payroll check fix). Called from the api modules with frappe.call."""
+	rows = [r for r in (rows or []) if r]
+	if not rows:
+		return {"rows": 0, "extra": 0}
+	got = frappe.db.sql("""SELECT DISTINCT employee, work_date FROM `tabWork Actuals Employee`
+		WHERE name IN %s AND IFNULL(employee, '') != '' AND work_date IS NOT NULL""", (tuple(rows),), as_dict=True)
+	if not got:
+		return {"rows": 0, "extra": 0}
+	dates = sorted(str(g.work_date)[:10] for g in got)
+	return settle(dates[0], dates[-1], sorted({g.employee for g in got}))
+
+
 def on_actuals_update(doc, method=None):
 	rows = [r for r in (doc.get("employees") or []) if r.get("work_date") and r.get("employee")]
 	if not rows:

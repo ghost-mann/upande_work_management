@@ -480,7 +480,7 @@ def wm_rates(**kwargs):
 
             rc_rows = frappe.db.sql("""
                 SELECT we.name rowname, we.parent actuals, we.employee, we.employee_name,
-                       we.work_date, we.actual_quantity qty, we.amount, we.payment_ref,
+                       we.work_date, we.actual_quantity qty, we.amount, IFNULL(we.holiday_extra, 0) hx, we.payment_ref,
                        ac.task task, ac.farm farm,
                        wtr.name period, wtr.rate new_rate, wtr.derived derived
                 FROM `tabWork Actuals Employee` we
@@ -514,7 +514,7 @@ def wm_rates(**kwargs):
                     rc_skips[key]["amount"] = rc_skips[key]["amount"] + frappe.utils.flt(r.amount)
                     continue
 
-                old_amt = frappe.utils.flt(r.amount)
+                old_amt = frappe.utils.flt(r.amount) - frappe.utils.flt(r.hx)
                 new_amt = frappe.utils.flt(frappe.utils.flt(r.qty) * frappe.utils.flt(r.new_rate), 2)
                 if abs(new_amt - old_amt) <= 0.005:
                     continue
@@ -559,9 +559,8 @@ def wm_rates(**kwargs):
                 rc_payments = {}
                 for r in batch:
                     new_amt = frappe.utils.flt(frappe.utils.flt(r.qty) * frappe.utils.flt(r.new_rate), 2)
-                    old_amt = frappe.utils.flt(r.amount)
-                    frappe.db.set_value("Work Actuals Employee", r.rowname, "amount",
-                                        new_amt, update_modified=False)
+                    old_amt = frappe.utils.flt(r.amount) - frappe.utils.flt(r.hx)
+                    frappe.call("work_management.holiday_pay.reprice", row=r.rowname, base=new_amt)
                     rc_parents[r.actuals] = 1
                     if r.payment_ref:
                         rc_payments[r.payment_ref] = 1
@@ -578,6 +577,7 @@ def wm_rates(**kwargs):
                     ln.old_rate = frappe.utils.flt(old_amt / frappe.utils.flt(r.qty), 6) if frappe.utils.flt(r.qty) else 0
 
                 # re-sum every touched actuals document
+                frappe.call("work_management.holiday_pay.settle_rows", rows=[r.rowname for r in batch])
                 for pname in rc_parents:
                     tot = frappe.db.sql("""
                         SELECT COALESCE(SUM(amount),0) p FROM `tabWork Actuals Employee` WHERE parent = %s
@@ -904,6 +904,7 @@ def wm_rates(**kwargs):
                     out["error"] = "run " + rv_run + " has already been reversed"
                 else:
                     rv_parents = {}
+                    rv_rows = []
                     rv_pays = {}
                     rv_n = 0
                     rv_plans = 0
@@ -934,14 +935,15 @@ def wm_rates(**kwargs):
                             if rv_lock and frappe.utils.cint(rv_lock[0].n):
                                 rv_skipped = rv_skipped + 1
                                 continue
-                            rv_cur = frappe.db.get_value("Work Actuals Employee", ln.ref_name, "amount")
-                            if rv_cur is None:
+                            rv_row = frappe.db.get_value("Work Actuals Employee", ln.ref_name, ["amount", "holiday_extra"], as_dict=True)
+                            if not rv_row:
                                 continue
+                            rv_cur = frappe.utils.flt(rv_row.amount) - frappe.utils.flt(rv_row.holiday_extra)
                             if frappe.utils.flt(rv_cur, 2) != frappe.utils.flt(ln.new_amount, 2):
                                 rv_skipped = rv_skipped + 1
                                 continue
-                            frappe.db.set_value("Work Actuals Employee", ln.ref_name, "amount",
-                                                frappe.utils.flt(ln.old_amount), update_modified=False)
+                            frappe.call("work_management.holiday_pay.reprice", row=ln.ref_name, base=frappe.utils.flt(ln.old_amount))
+                            rv_rows.append(ln.ref_name)
                             rv_parents[ln.ref_parent] = 1
                             rv_n = rv_n + 1
                         elif ln.ref_doctype == "Work Payment Line":
@@ -1005,6 +1007,7 @@ def wm_rates(**kwargs):
                                                     frappe.utils.flt(ln.old_rate, 6), update_modified=False)
                             rv_n = rv_n + 1
                             rv_periods = rv_periods + 1
+                    frappe.call("work_management.holiday_pay.settle_rows", rows=rv_rows)
                     for pname in rv_parents:
                         tot = frappe.db.sql("""
                             SELECT COALESCE(SUM(amount),0) p FROM `tabWork Actuals Employee` WHERE parent = %s
@@ -1381,10 +1384,11 @@ def wm_rates(**kwargs):
                     ca_n = ca_n + 1
 
             ca_ac_parents = {}
+            ca_rows = []
             if ca_do_ac:
                 for ca_we in frappe.db.sql("""
                     SELECT we.name, we.parent, we.employee, we.work_date,
-                           we.actual_quantity qty, we.amount
+                           we.actual_quantity qty, we.amount, IFNULL(we.holiday_extra, 0) hx
                     FROM `tabWork Actuals Employee` we
                     INNER JOIN `tabWork Management Actuals` ac ON we.parent = ac.name
                     LEFT JOIN `tabWork Management Payment` p ON p.name = we.payment_ref
@@ -1403,17 +1407,19 @@ def wm_rates(**kwargs):
                     ln.work_date = ca_we.work_date
                     ln.old_rate = frappe.utils.flt(ca_p.rate, 6)
                     ln.new_rate = ca_rate
-                    ln.old_amount = frappe.utils.flt(ca_we.amount)
+                    ln.old_amount = frappe.utils.flt(ca_we.amount) - frappe.utils.flt(ca_we.hx)
                     ln.new_amount = ca_na
-                    frappe.db.set_value("Work Actuals Employee", ca_we.name, "amount", ca_na)
+                    frappe.call("work_management.holiday_pay.reprice", row=ca_we.name, base=ca_na)
+                    ca_rows.append(ca_we.name)
                     ca_ac_parents[ca_we.parent] = 1
-                    ca_old = ca_old + frappe.utils.flt(ca_we.amount)
+                    ca_old = ca_old + frappe.utils.flt(ca_we.amount) - frappe.utils.flt(ca_we.hx)
                     ca_new = ca_new + ca_na
                     ca_n = ca_n + 1
 
                 # re-sum every parent Actuals doc touched, same as reverse already
                 # does -- otherwise total_payment keeps the pre-correction sum while
                 # its children hold the corrected one.
+                frappe.call("work_management.holiday_pay.settle_rows", rows=ca_rows)
                 for ca_pname in ca_ac_parents:
                     ca_tot = frappe.db.sql("""
                         SELECT COALESCE(SUM(amount),0) p FROM `tabWork Actuals Employee` WHERE parent = %s

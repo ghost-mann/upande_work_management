@@ -1460,7 +1460,7 @@ def wm_payment(**kwargs):
         else:
             row = frappe.db.get_value("Work Actuals Employee", rowname,
                 ["name", "parent", "employee", "employee_name", "work_date",
-                 "actual_quantity", "amount", "paid", "count_in_payroll"], as_dict=True)
+                 "actual_quantity", "amount", "paid", "count_in_payroll", "holiday_extra"], as_dict=True)
             if not row:
                 out["error"] = "Record not found"
             elif row.employee != emp:
@@ -1486,15 +1486,16 @@ def wm_payment(**kwargs):
                     out["error"] = "Actuals doc is not CONFIRMED (state: " + str(pstate) + ")"
                 else:
                     old_qty = frappe.utils.flt(row.actual_quantity)
-                    old_amt = frappe.utils.flt(row.amount)
+                    old_amt = frappe.utils.flt(row.amount) - frappe.utils.flt(row.holiday_extra)
                     rate = (old_amt / old_qty) if old_qty else frappe.utils.flt(
                         frappe.db.get_value("Work Management Actuals", row.parent, "rate"))
                     new_amt = round(new_qty * rate, 2)
                     frappe.db.set_value("Work Actuals Employee", rowname, "actual_quantity", new_qty, update_modified=False)
-                    frappe.db.set_value("Work Actuals Employee", rowname, "amount", new_amt, update_modified=False)
+                    frappe.call("work_management.holiday_pay.reprice", row=rowname, base=new_amt)
                     frappe.db.set_value("Work Actuals Employee", rowname, "custom_reviewed", 0, update_modified=False)
                     frappe.db.set_value("Work Actuals Employee", rowname, "custom_reviewed_by", None, update_modified=False)
                     frappe.db.set_value("Work Actuals Employee", rowname, "custom_reviewed_at", None, update_modified=False)
+                    frappe.call("work_management.holiday_pay.settle_rows", rows=[rowname])
                     tots = frappe.db.sql("""
                         SELECT COALESCE(SUM(actual_quantity),0) q, COALESCE(SUM(amount),0) p
                         FROM `tabWork Actuals Employee` WHERE parent=%s
@@ -2933,6 +2934,7 @@ def wm_payment(**kwargs):
                 frappe.db.set_value("Work Actuals Employee", rn, "count_in_payroll", 1, update_modified=False)
                 frappe.db.set_value("Work Actuals Employee", rn, "amount", new_amt, update_modified=False)
                 frappe.db.set_value("Work Actuals Employee", rn, "custom_reviewed", 0, update_modified=False)
+                frappe.call("work_management.holiday_pay.settle_rows", rows=[rn])
                 fixed.append({"rowname": rn, "employee": row.employee,
                               "employee_name": row.employee_name,
                               "wdate": str(row.work_date), "amount": new_amt})
@@ -2991,7 +2993,7 @@ def wm_payment(**kwargs):
         if bad_plans:
             rows_bad = frappe.db.sql("""
                 SELECT we.name rowname, we.parent, we.employee, we.actual_quantity qty,
-                       we.amount, a2.planner_request plan
+                       we.amount, IFNULL(we.holiday_extra, 0) hx, a2.planner_request plan
                 FROM `tabWork Actuals Employee` we
                 INNER JOIN `tabWork Management Actuals` ac ON we.parent = ac.name
                 INNER JOIN `tabWork Management Assigner` a2 ON ac.assignment = a2.name
@@ -3008,9 +3010,9 @@ def wm_payment(**kwargs):
             if not tgt:
                 continue
             new_amt = round(frappe.utils.flt(r.qty) * (WAGE / tgt), 2)
-            if abs(new_amt - frappe.utils.flt(r.amount)) > 0.01:
-                todo.append((r.rowname, r.parent, new_amt, frappe.utils.flt(r.amount)))
-                old_total = old_total + frappe.utils.flt(r.amount)
+            if abs(new_amt - (frappe.utils.flt(r.amount) - frappe.utils.flt(r.hx))) > 0.01:
+                todo.append((r.rowname, r.parent, new_amt, frappe.utils.flt(r.amount) - frappe.utils.flt(r.hx)))
+                old_total = old_total + frappe.utils.flt(r.amount) - frappe.utils.flt(r.hx)
                 new_total = new_total + new_amt
         out["plans_affected"] = len(bad_plans)
         out["rows_to_fix"] = len(todo)
@@ -3021,8 +3023,9 @@ def wm_payment(**kwargs):
             batch = todo[:800]
             parents_r = {}
             for (rn, par, namt, oamt) in batch:
-                frappe.db.set_value("Work Actuals Employee", rn, "amount", namt, update_modified=False)
+                frappe.call("work_management.holiday_pay.reprice", row=rn, base=namt)
                 parents_r[par] = 1
+            frappe.call("work_management.holiday_pay.settle_rows", rows=[b[0] for b in batch])
             for pname in parents_r:
                 tots = frappe.db.sql("""
                     SELECT COALESCE(SUM(actual_quantity),0) q, COALESCE(SUM(amount),0) p
@@ -3635,7 +3638,7 @@ def wm_payment(**kwargs):
                     continue
                 row = frappe.db.get_value("Work Actuals Employee", rowname,
                     ["name", "parent", "employee", "employee_name", "work_date",
-                     "actual_quantity", "amount", "paid", "count_in_payroll", "payment_ref"], as_dict=True)
+                     "actual_quantity", "amount", "paid", "count_in_payroll", "payment_ref", "holiday_extra"], as_dict=True)
                 if not row or row.employee != emp:
                     errors.append({"rowname": rowname, "error": "not this worker's row"})
                     continue
@@ -3656,15 +3659,16 @@ def wm_payment(**kwargs):
                     errors.append({"rowname": rowname, "error": "doc not CONFIRMED"})
                     continue
                 old_qty = frappe.utils.flt(row.actual_quantity)
-                old_amt = frappe.utils.flt(row.amount)
+                old_amt = frappe.utils.flt(row.amount) - frappe.utils.flt(row.holiday_extra)
                 if abs(old_qty - new_qty) < 0.0001:
                     continue
                 rate = (old_amt / old_qty) if old_qty else frappe.utils.flt(
                     frappe.db.get_value("Work Management Actuals", row.parent, "rate"))
                 new_amt = round(new_qty * rate, 2)
                 frappe.db.set_value("Work Actuals Employee", rowname, "actual_quantity", new_qty, update_modified=False)
-                frappe.db.set_value("Work Actuals Employee", rowname, "amount", new_amt, update_modified=False)
+                frappe.call("work_management.holiday_pay.reprice", row=rowname, base=new_amt)
                 frappe.db.set_value("Work Actuals Employee", rowname, "custom_reviewed", 0, update_modified=False)
+                frappe.call("work_management.holiday_pay.settle_rows", rows=[rowname])
                 pl = parents_e.get(row.parent)
                 if pl is None:
                     pl = []
@@ -4104,7 +4108,7 @@ def wm_payment(**kwargs):
                 base = base + " AND (we.name IN %(k)s OR ac.name IN %(k)s)"
             rows = frappe.db.sql("""
                 SELECT we.name row, we.parent doc, we.employee, we.employee_name, we.work_date d,
-                       we.actual_quantity qty, we.amount, IFNULL(we.count_in_payroll, 0) cip, ac.rate,
+                       we.actual_quantity qty, we.amount, IFNULL(we.holiday_extra, 0) hx, IFNULL(we.count_in_payroll, 0) cip, ac.rate,
                        ac.farm, ac.task, ac.creation ac_created, ac.entered_by, ac.owner ac_owner,
                        ac.fm_approved_by, ac.hr_approved_by, ac.gm_approved_by, ac.total_payment,
                        ac.assignment, a.creation asg_created, a.from_date asg_from,
@@ -4178,8 +4182,10 @@ def wm_payment(**kwargs):
                 # the record's own rate
                 want = round(q * frappe.utils.flt(r.rate), 2) if frappe.utils.cint(r.cip) else 0
                 want2 = round(q * frappe.utils.flt(r.prate), 2) if (frappe.utils.cint(r.cip) and r.prate) else want
-                if abs(frappe.utils.flt(r.amount) - want) > max(1.0, 0.01 * want) and \
-                        abs(frappe.utils.flt(r.amount) - want2) > max(1.0, 0.01 * want2):
+                # holiday double pay rides on top of quantity x rate: compare the base
+                rbase = frappe.utils.flt(r.amount) - frappe.utils.flt(r.hx)
+                if abs(rbase - want) > max(1.0, 0.01 * want) and \
+                        abs(rbase - want2) > max(1.0, 0.01 * want2):
                     add("rate_mismatch", r.row, r, "paid " + str(frappe.utils.flt(r.amount)) + ", quantity x rate is " +
                         str(want), fp)
                 if r.relieving_date and str(r.d) > str(r.relieving_date):
@@ -4828,8 +4834,10 @@ def wm_payment(**kwargs):
                 else:
                     fr_new_q = fr_qty
                     fr_new_a = round(fr_qty * fr_rate, 2) if frappe.utils.cint(fr_r.count_in_payroll) else 0
-                frappe.db.set_value("Work Actuals Employee", fr_row, {"actual_quantity": fr_new_q, "amount": fr_new_a,
+                frappe.db.set_value("Work Actuals Employee", fr_row, {"actual_quantity": fr_new_q,
                     "custom_reviewed": 0}, update_modified=False)
+                frappe.call("work_management.holiday_pay.reprice", row=fr_row, base=fr_new_a)
+                frappe.call("work_management.holiday_pay.settle_rows", rows=[fr_row])
                 wmpc_retotal(fr_r.parent)
                 fx = frappe.new_doc("Work Management Payroll Check Fix")
                 fx.payroll_check = pc.name
