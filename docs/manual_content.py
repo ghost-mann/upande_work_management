@@ -316,8 +316,8 @@ def sections():
 			  "is a holiday on the worker's holiday list that is not a weekly off; a worker "
 			  "with no list takes the company's default list, else the list named in "
 			  "Settings > Holiday pay. Sundays and other weekly offs are paid as normal. It "
-			  "applies from the Holiday pay from date in Settings, at the multiplier set there "
-			  "(2 by default), and only while Pay national holidays double is ticked."),
+			  "applies from the Holiday pay applies from date in Settings, at the multiplier set "
+			  "there (2 by default), and only while Pay double on national holidays is ticked."),
 		("b", "The day is doubled when the worker scanned in that day. With no scan it is "
 			  "paid single and HR decides on the Pay sheet; the payroll check raises it to HR "
 			  "as Holiday worked, no scan — not doubled. It never holds up a farm."),
