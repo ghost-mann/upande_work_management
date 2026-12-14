@@ -88,7 +88,11 @@ doc_events = {
 	# (desk form, import). See work_management/duplicate_guard.py.
 	"Work Management Actuals": {
 		"validate": "work_management.duplicate_guard.validate_actuals",
-		"on_update": "work_management.duplicate_guard.on_actuals_update",
+		"on_update": [
+			"work_management.duplicate_guard.on_actuals_update",
+			# Double pay on a national holiday (work_management/holiday_pay.py).
+			"work_management.holiday_pay.on_actuals_update",
+		],
 	},
 	"Work Management Payment": {
 		# Not on_cancel: this doctype's docstatus never leaves 0 by design, so
@@ -129,6 +133,7 @@ scheduler_events = {
 	"daily": [
 		"work_management.rates.sync_active_periods",
 		"work_management.absent_pay.sweep",
+		"work_management.holiday_pay.sweep",
 	],
 	# A released worker is never "assigned elsewhere" past their last day of work
 	# on a finished plan (work_management/release_dates.py).
