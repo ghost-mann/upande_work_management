@@ -2711,6 +2711,105 @@
     }).catch(function(e){ box.innerHTML='<div class="empty">Could not load issues: '+esc(e.message)+'</div>'; });
   }
 
+  // ── PAY SHEET: one row per worker, click for their days (work_management/pay_sheet.py) ──
+  // HR checks every worker's pay here before payroll. A national holiday worked with a
+  // check-in scan is paid double; without a scan HR decides (Approve / Refuse double).
+  var PCS={ tab:"iss", d:null, check:"", farm:"", q:"", sort:"total", dir:-1, open:{} };
+  function pcsCall(method, args, write){
+    var p=new URLSearchParams(); for(var k in args){ if(args[k]!=null) p.append(k, args[k]); }
+    var opt={ headers:{ "Accept":"application/json" }, credentials:"same-origin", method:write?"POST":"GET" };
+    var url="/api/method/"+method;
+    if(write){ opt.headers["Content-Type"]="application/x-www-form-urlencoded";
+      opt.headers["X-Frappe-CSRF-Token"]=(window.frappe&&window.frappe.csrf_token)||""; opt.body=p.toString(); }
+    else url+="?"+p.toString();
+    return fetch(url, opt).then(function(r){ return r.json().then(function(j){
+      if(r.ok) return j.message||{};
+      var msg="HTTP "+r.status;
+      try{ var sm=JSON.parse(j._server_messages||"[]"); if(sm.length) msg=JSON.parse(sm[0]).message||msg; }catch(e){}
+      if(msg.indexOf("HTTP")===0 && j.exception) msg=String(j.exception).replace(/^[\w.]+: /,"");
+      throw new Error(msg);
+    }, function(){ throw new Error("HTTP "+r.status); }); });
+  }
+  function pcSheet(c){
+    var box=el("pc-sheet"); if(!box) return;
+    if(PCS.check!==c.name){ PCS.check=c.name; PCS.farm=""; PCS.q=""; PCS.open={}; PCS.d=null; }
+    box.innerHTML='<div class="loading">Adding up every worker\'s pay in '+esc(c.name)+'…</div>';
+    pcsCall("work_management.pay_sheet.get", {check:c.name, farm:PCS.farm||""}).then(function(d){ PCS.d=d; pcsDraw(); })
+      .catch(function(e){ box.innerHTML='<div class="empty">Could not load the pay sheet: '+esc(e.message)+'</div>'; });
+  }
+  function pcsWorkerTotals(w){
+    w.base=0; w.holiday_extra=0; w.total=0; w.no_scan_days=0;
+    w.days_of.forEach(function(x){ w.base+=x.base||0; w.holiday_extra+=x.holiday_extra||0; w.total+=x.amount||0;
+      if(x.holiday_status==="No scan — not doubled") w.no_scan_days++; });
+    w.flags=(w.flags||[]).filter(function(f){ return f!=="Holiday, no scan"; });
+    if(w.no_scan_days) w.flags.unshift("Holiday, no scan");
+  }
+  function pcsDraw(){
+    var box=el("pc-sheet"), d=PCS.d; if(!box||!d) return;
+    var q=(PCS.q||"").toLowerCase(), ws=(d.workers||[]).filter(function(w){
+      return !q || (w.employee_name||"").toLowerCase().indexOf(q)>=0 || (w.employee||"").toLowerCase().indexOf(q)>=0; });
+    var k=PCS.sort, dir=PCS.dir;
+    ws.sort(function(a,b){ var x=a[k], y=b[k]; if(typeof x==="string"||typeof y==="string") return dir*String(x||"").localeCompare(String(y||"")); return dir*((x||0)-(y||0)); });
+    var t={days:0, base:0, holiday_extra:0, total:0}; ws.forEach(function(w){ t.days+=w.days; t.base+=w.base; t.holiday_extra+=w.holiday_extra; t.total+=w.total; });
+    var farms=[]; (d.workers||[]).forEach(function(w){ (w.farms||[]).forEach(function(f){ if(f&&farms.indexOf(f)<0) farms.push(f); }); }); farms.sort();
+    var h='<div class="pc-sec">Pay sheet · '+fmt(ws.length)+' workers · '+money(t.total)+'</div>';
+    h+='<div class="pc-bar"><select id="pcs-farm"><option value="">All '+esc(TX("top_plural","farms"))+'</option>'+
+       farms.concat(PCS.farm&&farms.indexOf(PCS.farm)<0?[PCS.farm]:[]).map(function(f){ return '<option'+(f===PCS.farm?' selected':'')+'>'+esc(f)+'</option>'; }).join('')+'</select>'+
+       '<input id="pcs-q" class="pc-reason" style="flex:0 1 240px" placeholder="Search worker or ID" value="'+esc(PCS.q)+'">'+
+       '<a class="btn sm" href="/api/method/work_management.pay_sheet.xlsx?check='+encodeURIComponent(PCS.check)+'&farm='+encodeURIComponent(PCS.farm||"")+'">Download Excel</a>'+
+       (d.can_decide&&d.totals.no_scan_days?'<span style="font-size:11px;color:var(--mute)">'+fmt(d.totals.no_scan_days)+' holiday day(s) worked with no scan: open the worker, write the reason above, then Approve double or Refuse double.</span>':'')+'</div>';
+    (d.farm_changes||[]).forEach(function(fc){ if(Math.abs(fc.extra_after||0)>=0.01)
+      h+='<div class="pc-note"><b>'+esc(fc.farm)+': changed after FM approval: '+(fc.extra_after>0?'+':'')+money(fc.extra_after)+'</b> of holiday pay changed after '+esc(fc.farm)+' was approved ('+esc(String(fc.approved_at||"").slice(0,16))+'). The farm manager does not approve again; HR sees it here.</div>'; });
+    var cols=[["employee_name","Worker"],["employee","ID"],["employment_type","Type"],["farm",TX("top_singular","Farm")],["days","Days",1],["activities","Activities",1],
+      ["base","Base pay",1],["holiday_extra","Holiday extra",1],["total","Total",1],["flags","Flags"]];
+    var stick='position:sticky;left:0;background:#fff;z-index:1';
+    h+='<div class="tablewrap"><div class="tablescroll" style="max-height:620px;overflow:auto"><table><thead><tr>'+
+       cols.map(function(cc,i){ return '<th data-pcss="'+cc[0]+'"'+(cc[2]?' class="n"':'')+' style="cursor:pointer'+(i===0?';left:0;z-index:3':'')+'">'+esc(cc[1])+(PCS.sort===cc[0]?(PCS.dir>0?' ▲':' ▼'):'')+'</th>'; }).join('')+'</tr></thead><tbody>';
+    h+='<tr style="font-weight:700"><td style="'+stick+'">Total</td><td></td><td></td><td></td><td class="n">'+fmt(t.days)+'</td><td></td><td class="n m">'+money(t.base)+'</td><td class="n m">'+money(t.holiday_extra)+'</td><td class="n m">'+money(t.total)+'</td><td></td></tr>';
+    ws.forEach(function(w){
+      var amber=w.no_scan_days?'background:#fef3c7':'';
+      h+='<tr data-pcsw="'+esc(w.employee)+'" style="cursor:pointer;'+amber+'"><td style="'+stick+(amber?';background:#fef3c7':'')+'">'+(PCS.open[w.employee]?'▾ ':'▸ ')+esc(w.employee_name)+'</td><td>'+esc(w.employee)+'</td><td>'+esc(w.employment_type||"")+'</td><td>'+esc((w.farms||[]).join(", "))+'</td>'+
+         '<td class="n">'+fmt(w.days)+'</td><td class="n">'+fmt(w.activities)+'</td><td class="n m">'+money(w.base)+'</td><td class="n m">'+(w.holiday_extra?money(w.holiday_extra):'—')+'</td><td class="n m"><b>'+money(w.total)+'</b></td>'+
+         '<td>'+(w.flags||[]).map(function(f){ return '<span class="pc-chip'+(f==="Holiday, no scan"?' wait':(f==="Changed after FM approval"?' bad':''))+'">'+esc(f)+'</span>'; }).join(' ')+'</td></tr>';
+      if(PCS.open[w.employee]) h+='<tr><td colspan="10" style="background:var(--wash);padding:8px 10px">'+pcsDays(w, d.can_decide)+'</td></tr>';
+    });
+    h+='</tbody></table></div></div>';
+    box.innerHTML=h;
+    el("pcs-farm").onchange=function(){ PCS.farm=this.value; PCS.open={}; pcSheet({name:PCS.check}); };
+    el("pcs-q").oninput=function(){ PCS.q=this.value; var pos=this.selectionStart; pcsDraw(); var i=el("pcs-q"); i.focus(); try{ i.setSelectionRange(pos,pos); }catch(e){} };
+    box.querySelectorAll("[data-pcss]").forEach(function(th){ th.onclick=function(){ var k2=th.getAttribute("data-pcss");
+      if(PCS.sort===k2) PCS.dir=-PCS.dir; else { PCS.sort=k2; PCS.dir=(k2==="employee_name"||k2==="employee"||k2==="farm"||k2==="employment_type")?1:-1; } pcsDraw(); }; });
+    box.querySelectorAll("[data-pcsw]").forEach(function(tr){ tr.onclick=function(){ var e=tr.getAttribute("data-pcsw"); PCS.open[e]=!PCS.open[e]; pcsDraw(); }; });
+    box.querySelectorAll("[data-pcsd]").forEach(function(b){ b.onclick=function(ev){ ev.stopPropagation(); pcsDecide(b); }; });
+  }
+  function pcsDays(w, canDecide){
+    var h='<table><thead><tr><th>Date</th><th>'+esc(TX("top_singular","Farm"))+'</th><th>Activity</th><th>'+esc(TX("unit_singular","Block"))+'</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Base pay</th><th class="n">Holiday extra</th><th class="n">Amount</th><th>Holiday</th><th>Scan</th><th>Entered / approved</th><th></th></tr></thead><tbody>';
+    w.days_of.forEach(function(x){
+      var st=x.holiday_status||"", chip=x.holiday_name?'<span class="pc-chip'+(st==="Doubled"||st==="HR approved double"?' ok':(st==="No scan — not doubled"?' wait':''))+'">'+esc(x.holiday_name)+'</span> ':'';
+      var dec=(canDecide && st==="No scan — not doubled")?
+        '<button class="btn sm good" data-pcsd="approve" data-pcsr="'+esc(x.row)+'" data-pcse="'+esc(w.employee)+'">Approve double</button> '+
+        '<button class="btn sm" data-pcsd="refuse" data-pcsr="'+esc(x.row)+'" data-pcse="'+esc(w.employee)+'">Refuse double</button>' :
+        (x.holiday_decided_by?'<span class="pc-sub" title="'+esc(x.holiday_decision_note||"")+'">'+esc(st)+' by '+esc(x.holiday_decided_by)+'</span>':'');
+      h+='<tr><td>'+esc(x.work_date)+'</td><td>'+esc(x.farm||"")+'</td><td><a href="/app/work-management-actuals/'+esc(x.actuals)+'" target="_blank" rel="noopener">'+esc(x.task_name||x.task||"")+'</a></td><td>'+esc(lbl(x.block||""))+'</td>'+
+         '<td class="n">'+fmt(x.qty,2)+'</td><td class="n">'+fmt(x.rate,2)+'</td><td class="n m">'+money(x.base)+'</td><td class="n m">'+(x.holiday_extra?money(x.holiday_extra):'—')+'</td><td class="n m"><b>'+money(x.amount)+'</b></td>'+
+         '<td>'+chip+esc(st&&st!=="Doubled"?st:(st?"Doubled":""))+'</td><td>'+(x.scan_in?esc(x.scan_in)+(x.scan_out?'–'+esc(x.scan_out):''):'<span style="color:#b45309">no scan</span>')+'</td>'+
+         '<td style="font-size:11px">'+esc(x.entered_by||"")+(x.fm_approved_by?' · FM '+esc(x.fm_approved_by):'')+'</td><td>'+dec+'</td></tr>';
+    });
+    return h+'</tbody></table>';
+  }
+  function pcsDecide(b){
+    var r=pcReason(); if(!r) return;
+    var row=b.getAttribute("data-pcsr"), emp=b.getAttribute("data-pcse"), what=b.getAttribute("data-pcsd");
+    b.disabled=true;
+    pcsCall("work_management.pay_sheet.decide", {row:row, decision:what, note:r}, true).then(function(x){
+      var w=(PCS.d.workers||[]).filter(function(v){ return v.employee===emp; })[0];
+      if(w){ w.days_of=w.days_of.map(function(v){ return v.row===row?x:v; }); pcsWorkerTotals(w); }
+      PCS.d.totals.no_scan_days=(PCS.d.workers||[]).reduce(function(a,v){ return a+(v.no_scan_days||0); },0);
+      toast(what==="approve"?"Paid double: "+money(x.amount)+" (logged)":"Kept single: "+money(x.amount)+" (logged)");
+      pcsDraw();
+    }).catch(function(e){ b.disabled=false; toast(e.message,"bad"); });
+  }
+
   // ── DUPLICATES, GROUPED by the assignments (or records) behind them ──
   function pcGroups(c, me){
     var box=el("pc-grp"); if(!box) return;
@@ -2826,7 +2925,10 @@
     // duplicates
     var dups=(d.duplicates||[]).filter(function(x){ return !x.paid_twice; });
     var twice=(d.duplicates||[]).filter(function(x){ return x.paid_twice; });
-    h+='<div id="pc-iss"></div><div id="pc-grp"></div>';
+    // Issues to clear, or the Pay sheet: every worker's pay in this check
+    h+='<div class="pc-bar"><button class="btn sm'+(PCS.tab!=="sheet"?' solid':'')+'" data-pct="iss">Issues</button>'+
+       '<button class="btn sm'+(PCS.tab==="sheet"?' solid':'')+'" data-pct="sheet">Pay sheet</button></div>';
+    h+='<div id="pc-iss"'+(PCS.tab==="sheet"?' style="display:none"':'')+'></div><div id="pc-sheet"'+(PCS.tab==="sheet"?'':' style="display:none"')+'></div><div id="pc-grp"></div>';
     h+='<div class="pc-sec">Duplicate days'+(PC.farm?' · '+esc(PC.farm):'')+' ('+fmt(dups.length)+')'+(PC.farm?' <a href="#" id="pc-allfarms">show all</a>':'')+'</div>';
     if(!dups.length) h+='<div class="pc-note">None — every worker has at most one payable record per day here.</div>';
     else{
@@ -2880,6 +2982,13 @@
     box.querySelectorAll("[data-pcf]").forEach(function(b){ b.onclick=function(){ PC.farm=b.getAttribute("data-pcf"); openCheck(); }; });
     box.querySelectorAll("[data-pcv]").forEach(function(b){ b.onclick=function(){ var p=b.getAttribute("data-pcv").split("|"); pcDupDetail(c, me, p[0], p[1]); }; });
     pcIssues(c, me); pcGroups(c, me);
+    if(PCS.tab==="sheet") pcSheet(c);
+    box.querySelectorAll("[data-pct]").forEach(function(b){ b.onclick=function(){
+      PCS.tab=b.getAttribute("data-pct");
+      box.querySelectorAll("[data-pct]").forEach(function(o){ o.classList.toggle("solid", o===b); });
+      el("pc-iss").style.display=PCS.tab==="sheet"?"none":""; el("pc-sheet").style.display=PCS.tab==="sheet"?"":"none";
+      if(PCS.tab==="sheet") pcSheet(c);
+    }; });
     if(el("pc-allfarms")) el("pc-allfarms").onclick=function(e){ e.preventDefault(); PC.farm=""; openCheck(); };
     box.querySelectorAll("[data-pca]").forEach(function(b){ b.onclick=function(){ b.disabled=true;
       pcDo({action:"chk_farm_approve", farm:b.getAttribute("data-pca")}, b.getAttribute("data-pca")+" approved"); }; });
