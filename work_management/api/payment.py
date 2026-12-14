@@ -1574,6 +1574,9 @@ def wm_payment(**kwargs):
         elif wk_ask["error"]:
             out["error"] = wk_ask["error"]
         else:
+            # national-holiday double pay settled before the unpaid days are read
+            frappe.call("work_management.holiday_pay.settle", date_from=dfrom or frappe.utils.add_days(frappe.utils.today(), -62),
+                        date_to=dto or frappe.utils.today(), employees=[emp])
             # Workers are paid by the WEEK. One payment per worker per COMPLETED
             # pay week, so payroll receives one Additional Salary line per week
             # instead of a single lump covering several. The week still in progress
@@ -2019,6 +2022,8 @@ def wm_payment(**kwargs):
         elif bw_ask["error"]:
             out["error"] = bw_ask["error"]
         else:
+            frappe.call("work_management.holiday_pay.settle", date_from=dfrom or frappe.utils.add_days(frappe.utils.today(), -62),
+                        date_to=dto or frappe.utils.today(), employees=emp_list)
             results = []
             sent = 0
             sent_total = 0
@@ -4059,6 +4064,9 @@ def wm_payment(**kwargs):
             "confirmed_absent": ("ack", "HR", "Confirmed present by hand, attendance says Absent"),
             "leave_paid": ("ack", "farm", "Paid on approved leave"),
             "off_paid": ("ack", "farm", "Paid on an off day or holiday"),
+            # a national holiday worked with no check-in scan is paid single until HR
+            # approves the double on the Pay sheet (holiday_pay.py); HR's, never the farm's
+            "holiday_no_scan": ("ack", "HR", "Holiday worked, no scan — not doubled"),
             "late_entry": ("ack", "farm", "Entered more than 14 days after the work"),
             "approval_gap": ("ack", "GM", "An approval step skipped, or one person on two steps"),
             "self_approved": ("ack", "GM", "Approved by the person who entered it"),
@@ -4117,7 +4125,7 @@ def wm_payment(**kwargs):
                        (SELECT rr.rate FROM `tabWork Task Rate` rr WHERE rr.task = ac.task AND rr.valid_from <= we.work_date
                           AND (rr.valid_to IS NULL OR rr.valid_to >= we.work_date)
                         ORDER BY rr.valid_from DESC LIMIT 1) prate,
-                       e.relieving_date, e.holiday_list,
+                       e.relieving_date, e.holiday_list, IFNULL(we.holiday_status, '') hstatus,
                        EXISTS (SELECT 1 FROM `tabWork Assignment Employee` wae WHERE wae.parent = ac.assignment
                                AND wae.employee = we.employee
                                AND COALESCE(wae.start_date, a.from_date) <= we.work_date
@@ -4202,8 +4210,11 @@ def wm_payment(**kwargs):
                     add("ghost_days", r.row, r, "no scan and no Present attendance", fp)
                 if frappe.utils.cint(r.on_leave):
                     add("leave_paid", r.row, r, "on approved leave", fp)
-                if frappe.utils.cint(r.off_day):
+                # a national holiday paid double is the rule working, not an off-day slip
+                if frappe.utils.cint(r.off_day) and r.hstatus not in ("Doubled", "HR approved double"):
                     add("off_paid", r.row, r, "an off day or holiday on their list", fp)
+                if r.hstatus == "No scan — not doubled":
+                    add("holiday_no_scan", r.row, r, "worked on a national holiday with no scan: paid single", fp)
                 if r.ac_created and frappe.utils.date_diff(frappe.utils.getdate(r.ac_created), r.d) > 14:
                     add("late_entry", r.row, r, "entered " + str(frappe.utils.getdate(r.ac_created)), fp)
                 if frappe.utils.cint(r.added_late):
@@ -4384,6 +4395,8 @@ def wm_payment(**kwargs):
                 for fv in cfarms:
                     cd.append("farms", {"farm": fv, "status": "Pending"})
                 cd.insert(ignore_permissions=True)
+                # national-holiday double pay is applied before anyone reads the dates' pay
+                frappe.call("work_management.holiday_pay.settle", date_from=cf, date_to=ct)
                 dl = wmpc_duplicates(cf, ct, None)
                 out["paid_twice_logged"] = wmpc_log_paid_twice(cd, dl)
                 frappe.db.commit()
@@ -4399,6 +4412,11 @@ def wm_payment(**kwargs):
 
         elif action == "chk_detail":
             fscope = (frappe.form_dict.get("farm") or "").strip() or None
+            # a late scan or an HR decision since the last look changes holiday pay
+            if pc.status not in ("Approved", "Sent", "Cancelled"):
+                if frappe.call("work_management.holiday_pay.settle", date_from=pc.period_from, date_to=pc.period_to)["rows"]:
+                    wmpc_totals(pc)
+                    frappe.db.commit()
             if not pc_hr:
                 # a farm manager sees their own farm's part of the check, nobody else's
                 if fscope not in pc_fm:
@@ -4569,6 +4587,7 @@ def wm_payment(**kwargs):
             if aerr:
                 out["error"] = aerr
             else:
+                frappe.call("work_management.holiday_pay.settle", date_from=pc.period_from, date_to=pc.period_to)
                 frappe.db.sql("""UPDATE `tabWork Actuals Employee` we
                     INNER JOIN `tabWork Management Actuals` ac ON we.parent = ac.name
                     SET we.payroll_check = %(c)s
@@ -4606,6 +4625,10 @@ def wm_payment(**kwargs):
                 herr = ("You approved this check for HR, so somebody else must give the GM approval: "
                         "two people see every payroll.")
             if not herr:
+                # the pay approved is the pay with holiday double pay settled; after the GM
+                # approves, the rows are locked and never change again
+                if frappe.call("work_management.holiday_pay.settle", date_from=pc.period_from, date_to=pc.period_to)["rows"]:
+                    wmpc_totals(pc)
                 dl = [x for x in wmpc_duplicates(pc.period_from, pc.period_to, None) if not x["paid_twice"]]
                 uf = wmpc_unfinished(pc.period_from, pc.period_to, None) if not pc.is_top_up else []
                 hi = wmi_issues(pc, None)
