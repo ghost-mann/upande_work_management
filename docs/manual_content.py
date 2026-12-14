@@ -310,6 +310,37 @@ def sections():
 			  "entries at once."),
 		("b", "A payment already marked paid can still be cancelled if it was released in "
 			  "error."),
+		("h3", "Holiday double pay"),
+		("p", "Work on a national holiday pays twice what the day earned: task work, hourly "
+			  "work (12-hour guard shifts included) and the day pay alike. A national holiday "
+			  "is a holiday on the worker's holiday list that is not a weekly off; a worker "
+			  "with no list takes the company's default list, else the list named in "
+			  "Settings > Holiday pay. Sundays and other weekly offs are paid as normal. It "
+			  "applies from the Holiday pay from date in Settings, at the multiplier set there "
+			  "(2 by default), and only while Pay national holidays double is ticked."),
+		("b", "The day is doubled when the worker scanned in that day. With no scan it is "
+			  "paid single and HR decides on the Pay sheet; the payroll check raises it to HR "
+			  "as Holiday worked, no scan — not doubled. It never holds up a farm."),
+		("b", "The extra is worked out again whenever pay can change: when the work is "
+			  "saved, each night, and whenever a payroll check is opened or approved, so a "
+			  "scan that arrives late still doubles the day. A rate change or a quantity "
+			  "correction keeps the extra in step with the new pay; it is never doubled twice."),
+		("b", "Once a day is paid, sent in a payment, or in a payroll check the GM has "
+			  "approved, it never changes again. Switching the setting off returns the open "
+			  "days to single pay."),
+		("h3", "The Pay sheet"),
+		("p", "Open a payroll check and choose Pay sheet (next to Issues) to see every "
+			  "worker's pay in it before it goes to payroll: one row per worker with days, "
+			  "activities, base pay, holiday extra, total and flags, a totals row, a farm "
+			  "filter, search, sortable columns and Download Excel (a Pay sheet tab and a "
+			  "Days tab). Click a worker to see each day: activity, block, quantity, rate, "
+			  "pay, the holiday and its status, the scans and who entered and approved it."),
+		("b", "Rows with a holiday worked and no scan are amber. HR (or the GM, or the "
+			  "check's HR stand-in) writes the reason in the box above and presses Approve "
+			  "double or Refuse double; the decision and reason are kept on the day."),
+		("b", "Farm managers see their own farms, read only. A day whose holiday pay changed "
+			  "after the farm manager approved the farm is flagged Changed after FM approval, "
+			  "with a note per farm; the farm manager does not approve again."),
 
 		("h2", "Time & attendance protection"),
 		("p", "The pipeline checks workers against attendance before work is given to them or "
