@@ -251,7 +251,7 @@ def wm_actuals(**kwargs):
         last = frappe.db.sql("""
             SELECT MAX(we.work_date) FROM `tabWork Actuals Employee` we
             INNER JOIN `tabWork Management Actuals` ac ON ac.name = we.parent
-            WHERE ac.assignment = %s AND we.employee = %s AND IFNULL(ac.workflow_state, '') != 'Rejected'
+            WHERE ac.assignment = %s AND we.employee = %s
               AND ac.docstatus < 2 AND (IFNULL(we.actual_quantity, 0) > 0 OR IFNULL(we.amount, 0) > 0)
         """, (asg, emp))
         if last and last[0][0] and str(left_date) < str(last[0][0]):
@@ -559,7 +559,6 @@ def wm_actuals(**kwargs):
                    (SELECT MAX(w.work_date) FROM `tabWork Actuals Employee` w
                     INNER JOIN `tabWork Management Actuals` wac ON wac.name = w.parent
                     WHERE wac.assignment = a2.name AND w.employee = we.employee AND wac.docstatus < 2
-                      AND IFNULL(wac.workflow_state, '') != 'Rejected'
                       AND (IFNULL(w.actual_quantity, 0) > 0 OR IFNULL(w.amount, 0) > 0)) lw
             FROM `tabWork Assignment Employee` we
             INNER JOIN `tabWork Management Assigner` a2 ON we.parent = a2.name
@@ -615,7 +614,6 @@ def wm_actuals(**kwargs):
                        (SELECT MAX(w.work_date) FROM `tabWork Actuals Employee` w
                         INNER JOIN `tabWork Management Actuals` wac ON wac.name = w.parent
                         WHERE wac.assignment = a2.name AND w.employee = we.employee AND wac.docstatus < 2
-                          AND IFNULL(wac.workflow_state, '') != 'Rejected'
                           AND (IFNULL(w.actual_quantity, 0) > 0 OR IFNULL(w.amount, 0) > 0)) lw
                     FROM `tabWork Assignment Employee` we
                     INNER JOIN `tabWork Management Assigner` a2 ON we.parent = a2.name
@@ -849,6 +847,17 @@ def wm_actuals(**kwargs):
               AND IFNULL(assignment,'') != ''
         """, (frappe.session.user,), as_dict=True):
             mine[r.assignment] = 1
+        # A CLOSED PLAN STILL HOLDING AN UNFINISHED ENTRY stays in the picker, whoever
+        # entered it: a Draft, or an entry HR or the GM rejected after the close, must be
+        # finished and sent again, and this list is the only way back to it (2026-12-16:
+        # WMAC-1902201 was rejected on a closed Lokitela plan and nobody could reach it).
+        unfinished = {}
+        for r in frappe.db.sql("""
+            SELECT DISTINCT assignment FROM `tabWork Management Actuals`
+            WHERE workflow_state IN ('Draft','Rejected') AND docstatus = 0
+              AND IFNULL(missing_work_fix, 0) = 0 AND IFNULL(assignment,'') != ''
+        """, as_dict=True):
+            unfinished[r.assignment] = 1
         rows = []
         for a in asgs:
             pr = a.planner_request
@@ -866,8 +875,9 @@ def wm_actuals(**kwargs):
             a["pct_recorded"] = (recorded / target * 100) if target > 0 else 0
             a["in_review"] = inreview.get(a.name, 0)
             a["fulfilled_done"] = 1 if (target > 0 and recorded >= target) else 0
-            # CLOSED-EARLY: drop plans an approver closed early, so they aren't offered for fresh entry
-            if plan_closed.get(pr, "") in ("Closed", "Completed"):
+            # CLOSED-EARLY: drop plans an approver closed early, so they aren't offered for fresh
+            # entry -- unless an entry on it is still unfinished (see `unfinished` above)
+            if plan_closed.get(pr, "") in ("Closed", "Completed") and not unfinished.get(a.name):
                 continue
             # PENDING-ONLY: hide assignments whose plan target is already fully met (reduce clutter).
             # Keep those with remaining work, and those with no target set (target==0) so they aren't lost.
@@ -2791,7 +2801,6 @@ def wm_actuals(**kwargs):
                    (SELECT MAX(w.work_date) FROM `tabWork Actuals Employee` w
                     INNER JOIN `tabWork Management Actuals` wac ON wac.name = w.parent
                     WHERE wac.assignment = a2.name AND w.employee = we.employee AND wac.docstatus < 2
-                      AND IFNULL(wac.workflow_state, '') != 'Rejected'
                       AND (IFNULL(w.actual_quantity, 0) > 0 OR IFNULL(w.amount, 0) > 0)) lw
                 FROM `tabWork Assignment Employee` we
                 INNER JOIN `tabWork Management Assigner` a2 ON we.parent = a2.name

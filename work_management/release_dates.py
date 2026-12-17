@@ -7,7 +7,10 @@ they started. The close and finish steps write that date themselves
 (wmg_rel_day / wmg_fix_left_dates in api/actuals.py). This hourly sweep is the
 backstop for anything that reaches a finished plan another way: a hand-picked
 release date ahead of the entries, actuals rejected or deleted after the close,
-an older release. 2026-11-20: 1,731 such dates were found and corrected; David
+an older release. A Rejected entry (docstatus 0) is sent back to be fixed, so its days
+still count; only a cancelled one (docstatus 2) does not -- 2026-12-16 a rejection on a
+closed plan moved the crew to the day before they started and the entry could not be
+saved again. 2026-11-20: 1,731 such dates were found and corrected; David
 Mzee Naibei (400178) could not be assigned because of one.
 """
 
@@ -25,7 +28,6 @@ def stale_rows(since=None):
 		       (SELECT MAX(w.work_date) FROM `tabWork Actuals Employee` w
 		        INNER JOIN `tabWork Management Actuals` ac ON ac.name = w.parent
 		        WHERE ac.assignment = a.name AND w.employee = we.employee AND ac.docstatus < 2
-		          AND IFNULL(ac.workflow_state, '') != 'Rejected'
 		          AND (IFNULL(w.actual_quantity, 0) > 0 OR IFNULL(w.amount, 0) > 0)) lw
 		FROM `tabWork Assignment Employee` we
 		INNER JOIN `tabWork Management Assigner` a ON a.name = we.parent
