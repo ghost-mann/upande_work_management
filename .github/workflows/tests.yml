@@ -20,13 +20,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
 
@@ -46,3 +46,18 @@ jobs:
       # Tests that compare the app with its mirror skip here: the mirror is not on GitHub.
       - name: Unit tests
         run: python -W ignore -m unittest discover -s work_management/tests -t .
+
+  # Every push to master that passes gets a version number and a tag.
+  version:
+    needs: tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Raise and tag the version
+        run: .github/scripts/version.sh
