@@ -404,11 +404,15 @@
   }
 
   function onPlan(){
+    // picking another plan ends an edit, or the save would go to the old assignment
+    if(ST.editingAsg) clearEdit();
     ST.plan=this.value; ST.picked={}; ST.employees=[]; ST.planDetail=null;
+    var asked=ST.plan;
     el("a-empicker").innerHTML='<div class="empty">Loading workers…</div>';
     el("a-emfilter").disabled=true; el("a-emfilter").value="";
     if(!ST.plan){ el("a-detail").style.display="none"; refreshCounts(); return; }
     call({action:"a_planner_detail",planner:ST.plan}).then(function(d){
+      if(asked!==ST.plan) return;   // another plan was picked while this one loaded
       var p=d.planner||{}; ST.planDetail=p;
       el("a-detail").style.display="block";
       el("a-detail").innerHTML=
@@ -430,6 +434,7 @@
     var pd=ST.planDetail||{};
     ST.curFarm=farm;
     call({action:"a_employees",farm:farm,from_date:pd.from_date,to_date:pd.to_date,exclude_assignment:(ST.editingAsg||"")}).then(function(d){
+      if(pd!==(ST.planDetail||{}) && ST.planDetail) return;
       ST.employees=d.employees||[];
       ST._empAll=d.employees||[];
       ST._empSplitOk=!!d.allow_split_day;
@@ -657,7 +662,7 @@
           '<div class="dl"><span class="k">Planned cost</span><span class="v big">KES '+fmt(p.total_cost)+'</span></div>';
         el("a-farmlabel").textContent="· "+p.farm;
         el("o-plan").textContent=fmt(p.people_per_day);
-        call({action:"a_employees",farm:p.farm}).then(function(ed){
+        call({action:"a_employees",farm:p.farm,from_date:p.from_date,to_date:p.to_date,exclude_assignment:a.name}).then(function(ed){
           ST.employees=ed.employees||[];
           ST._empAll=ed.employees||[];
           ST._empSplitOk=!!ed.allow_split_day;

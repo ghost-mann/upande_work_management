@@ -311,11 +311,13 @@
   function loadPayable(){
     var r=range();
     var box=el("build-body");
+    var asked=(ST._paySeq=(ST._paySeq||0)+1);
     box.innerHTML='<div class="sk sk-row"></div><div class="sk sk-row"></div><div class="sk sk-row"></div><div class="sk sk-row"></div>';
     // include_all=1 so paid/submitted workers are shown (greyed), giving the clerk
     // a complete picture of the window rather than a list that empties as runs go out.
     call({ action:"pay_workers", farms:farmsCSV(), from_date:r.from, to_date:r.to, include_all:1 })
       .then(function(d){
+        if(asked!==ST._paySeq) return;   // the dates or farms changed meanwhile
         ST.workers = d.workers||[];
         ST.farms   = d.farms||[];
         renderFarmChips();
@@ -794,7 +796,9 @@
     if(ST.accFrom) args.from_date=ST.accFrom;
     if(ST.accTo)   args.to_date=ST.accTo;
     if(ST.accQ)    args.q=ST.accQ;
+    var asked=(ST._accSeq=(ST._accSeq||0)+1);
     call(args).then(function(d){
+      if(asked!==ST._accSeq) return;   // filtered again meanwhile: these rows are not its
       ST.accRows=(ST.accRows||[]).concat(d.pending||[]);
       ST.accTotal=d.total||0;
       ST.accAmount=d.total_amount||0;
@@ -2105,7 +2109,7 @@
     win=win||auditWindow();
     // Workers are paid weekly, so ask the server which COMPLETED pay weeks the
     // unpaid work falls in before committing to anything — one payment per week.
-    call({ action:"pay_worker_submit", employee:emp, from_date:win.from||"", to_date:win.to||"", preview:1 }, true)
+    call({ action:"pay_worker_submit", employee:emp, from_date:win.from||"", to_date:win.to||"", days:win.days||"", preview:1 }, true)
       .then(function(p){
         if(p.error){ toast(p.error,"bad"); return; }
         var ready=p.weeks_ready||[], held=p.weeks_held||[];
@@ -2134,7 +2138,7 @@
         confirmModal("Approve & send to payroll", body,
           "Send "+ready.length+" week"+(ready.length>1?"s":""),
           function(){
-            call({ action:"pay_worker_submit", employee:emp, from_date:win.from||"", to_date:win.to||"" }, true)
+            call({ action:"pay_worker_submit", employee:emp, from_date:win.from||"", to_date:win.to||"", days:win.days||"" }, true)
               .then(function(d){
                 if(d.error){ toast(d.error,"bad"); return; }
                 var made=d.created||[];
@@ -2559,7 +2563,7 @@
     // does this check wait on me right now?
     if(c.status==="Farm Review") return (c.farms||[]).some(function(f){ return f.status!=="Approved" && (me.gm || (me.approve_farms||me.fm_farms||[]).indexOf(f.farm)>=0); });
     if(c.status==="HR Review") return !!me.hr;
-    if(c.status==="GM Review") return !!me.gm;
+    if(c.status==="GM Review") return !!(me.gm||me.gm_si);
     if(c.status==="Approved") return !!me.can_send;
     return false;
   }
@@ -2628,7 +2632,7 @@
   }
   function pcReason(){ var r=el("pc-reason"); var v=(r&&r.value||"").trim(); if(!v){ toast("Write the reason in the box first","bad"); if(r) r.focus(); } return v; }
   function pcDo(args, okMsg, btn){
-    args.check=PC.open;
+    args.check=(PC.d && PC.d.check && PC.d.check.name) || PC.open;   // the one on screen
     return call(args, true).then(function(r){
       if(r.error){ if(btn) btn.disabled=false; toast(r.error,"bad"); return; }
       toast(okMsg); loadChecks();
@@ -2636,11 +2640,15 @@
   }
   function openCheck(){
     var box=el("pc-open"); if(!box) return;
+    // the last check opened is the one shown: a slow answer for an earlier one must not
+    // put its figures above another check's approve button
+    var asked=(PC.seq=(PC.seq||0)+1);
     box.innerHTML='<div class="loading">Loading '+esc(PC.open)+'…</div>';
     call({action:"chk_detail", check:PC.open, farm:PC.farm||""}).then(function(d){
+      if(asked!==PC.seq) return;
       if(d.error){ box.innerHTML='<div class="empty">'+esc(d.error)+'</div>'; return; }
       PC.d=d; renderCheck(d);
-    }).catch(function(e){ box.innerHTML='<div class="empty">Could not load: '+esc(e.message)+'</div>'; });
+    }).catch(function(e){ if(asked!==PC.seq) return; box.innerHTML='<div class="empty">Could not load: '+esc(e.message)+'</div>'; });
   }
   // ── ISSUES: everything in these dates that must be fixed or acknowledged ──
   var PCI={ code:"", sel:{} };
@@ -2699,7 +2707,8 @@
         this.disabled=true;
         call({action:"chk_ack", check:c.name, code:parts[1], keys:keys.join(","), reason:r}, true).then(function(x){
           if(x.error){ toast(x.error,"bad"); pcIssues(c, me); return; }
-          toast(fmt(x.acknowledged)+" acknowledged and logged"); openCheck(); });
+          toast(fmt(x.acknowledged)+" acknowledged and logged"); openCheck(); })
+          .catch(function(e){ toast(e.message,"bad"); pcIssues(c, me); });
       };
       box.querySelectorAll("[data-pcio]").forEach(function(b){ b.onclick=function(){
         var r=pcReason(); if(!r) return;
@@ -2915,7 +2924,7 @@
     // the action bar: a reason box shared by every action that needs one
     var acts='';
     if(c.status==="HR Review" && me.hr) acts+='<button class="btn good" id="pc-hr">HR approve</button>';
-    if(c.status==="GM Review" && me.gm) acts+='<button class="btn good" id="pc-gm">GM approve</button>';
+    if(c.status==="GM Review" && (me.gm||me.gm_si)) acts+='<button class="btn good" id="pc-gm">GM approve</button>';
     if(c.status==="Approved" && me.can_send) acts+='<button class="btn pay" id="pc-send">Send to payroll</button>';
     if(c.status==="Approved" && me.hr) acts+='<button class="btn" id="pc-close" title="Some days went to payroll and the rest cannot: take the rest out for a top-up check">Close as sent</button>';
     var reviewer=me.hr || (d.farms||[]).some(function(f){ return (me.approve_farms||fm).indexOf(f.farm)>=0; });

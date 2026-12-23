@@ -201,6 +201,40 @@ def _stage_roles(settings, *keys):
 	return roles
 
 
+# The farm roles the screens have always known, for a site that has not named them
+# against a step or a permission.
+STAFF_ROLES = ("Work Planner", "Work Entry", "Work Team Leader", "Production Section Head", "HR Clerk",
+	"HR User", "Farm Manager", "General Manager", "Accounts Manager", "Accounts User", "System Manager")
+
+
+def _staff_roles(settings):
+	"""Every role somebody working with this system could hold: the ones above, and
+	any an approval step or a permission in Settings names."""
+	from work_management import approvals
+
+	roles = set(STAFF_ROLES)
+	for row in (settings.get("approval_stages") or []) if settings else []:
+		roles.add(row.role)
+	for row in (settings.get("stage_approvers") or []) if settings else []:
+		roles.add(row.get("role"))
+	rows = approvals.stage_rows(settings)
+	roles.update(approvals.stage_role(stage, rows) for stage in approvals.CATALOGUE)
+	for held in capabilities.configured(settings).values():
+		roles.update(held)
+	# everyone holds these, so a step pointed at one would let everyone in
+	return sorted(r for r in roles if r and r not in ("All", "Guest", "Desk User"))
+
+
+def require_desk_user():
+	"""These endpoints answer with names, phone numbers and pay. A customer's portal
+	login is a login too, so being signed in is not enough (2026-12-23)."""
+	user = frappe.session.user
+	if user == "Administrator":
+		return
+	if user == "Guest" or frappe.get_cached_value("User", user, "user_type") != "System User":
+		frappe.throw(frappe._("Work Management is for staff accounts."), frappe.PermissionError)
+
+
 def get_config():
 	farms, farm_project = _farms()
 	cfg = {
@@ -235,6 +269,7 @@ def get_config():
 		# payment run, enter work. These were four lists and a scatter of inline
 		# checks naming one company's job titles.
 		"capabilities": capabilities.configured(settings=None),
+		"staff_roles": sorted(STAFF_ROLES),
 		# May a farm hold two approved budgets over the same days? Off unless a
 		# site says otherwise, so approving a second overlapping plan is refused
 		# exactly as it always has been.
@@ -347,6 +382,7 @@ def get_config():
 	}
 
 	cfg["capabilities"] = capabilities.configured(settings)
+	cfg["staff_roles"] = _staff_roles(settings)
 
 	cfg["taxonomy"] = taxonomy.resolve(settings)
 	return cfg

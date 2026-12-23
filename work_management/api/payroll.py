@@ -7,11 +7,12 @@ import json
 
 import frappe
 
-from work_management.api.config import get_config
+from work_management.api.config import get_config, require_desk_user
 
 
 @frappe.whitelist()
 def wm_payroll(**kwargs):
+    require_desk_user()
     _cfg = get_config()
     FARM_PROJECT = _cfg["farm_project"]
     DEFAULT_COMPANY = _cfg["default_company"]
@@ -22,6 +23,7 @@ def wm_payroll(**kwargs):
     STAGE_ROWS = _cfg["stage_rows"]
     STAGE_STATES = _cfg["stage_states"]
     CAPABILITIES = _cfg["capabilities"]
+    STAFF_ROLES = _cfg["staff_roles"]
     ALLOW_CONCURRENT_PLANS = _cfg["allow_concurrent_master_plans"]
     ALLOW_SPLIT_DAY = _cfg["allow_split_day"]
     STANDARD_DAY = _cfg["standard_day"]
@@ -61,7 +63,8 @@ def wm_payroll(**kwargs):
             WMG_DENY = "This changes data, so it has to be sent as a POST, not opened as a link."
         elif "System Manager" not in wmg_held and not [r for r in (CAPABILITIES.get("repair_payments") or []) if r in wmg_held]:
             WMG_DENY = "You are not allowed to repair payments."
-        elif action == "migrate_state" and (frappe.form_dict.get("new") or "") in ("Paid", "Cancelled"):
+        elif action == "migrate_state" and ((frappe.form_dict.get("new") or "") in ("Paid", "Cancelled")
+                                            or (frappe.form_dict.get("old") or "") in ("Paid", "Cancelled")):
             WMG_DENY = "A payment becomes Paid or Cancelled through payroll, never by a state migration."
 
     # how far back to walk looking for a working day before giving up

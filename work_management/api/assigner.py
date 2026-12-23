@@ -7,11 +7,12 @@ import json
 
 import frappe
 
-from work_management.api.config import get_config
+from work_management.api.config import get_config, require_desk_user
 
 
 @frappe.whitelist()
 def wm_assigner(**kwargs):
+    require_desk_user()
     _cfg = get_config()
     FARM_PROJECT = _cfg["farm_project"]
     DEFAULT_COMPANY = _cfg["default_company"]
@@ -22,6 +23,7 @@ def wm_assigner(**kwargs):
     STAGE_ROWS = _cfg["stage_rows"]
     STAGE_STATES = _cfg["stage_states"]
     CAPABILITIES = _cfg["capabilities"]
+    STAFF_ROLES = _cfg["staff_roles"]
     ALLOW_CONCURRENT_PLANS = _cfg["allow_concurrent_master_plans"]
     ALLOW_SPLIT_DAY = _cfg["allow_split_day"]
     STANDARD_DAY = _cfg["standard_day"]
@@ -403,6 +405,9 @@ def wm_assigner(**kwargs):
     # cannot be allowed to approve, purge or re-price anything. Reads stay GET. The
     # capability named against an action is the Settings grant it needs; "" means
     # the action makes its own role and farm checks further down.
+    # Who counts as somebody working with this system: any role an approval step or a
+    # permission in Settings names, plus the farm roles it has always known. Changing
+    # anything needs one of these (or a stand-in entry), whatever finer check follows.
     WMG_WRITES = {
         "a_add_crew": "", "a_fm_approve": "", "a_gm_approve": "", "a_hr_approve": "",
         "a_reject": "", "a_release": "", "a_submit": "", "a_substitute": "", "a_delete": ""
@@ -412,6 +417,12 @@ def wm_assigner(**kwargs):
         if frappe.request and frappe.request.method != "POST":
             WMG_DENY = ("This changes data, so it has to be sent from the screen (as a POST), "
                         "not opened as a link.")
+        elif not ([r for r in frappe.get_roles() if r in STAFF_ROLES] or frappe.session.user == "Administrator"
+                  or (frappe.db.exists("DocType", "Work Management Approval Stand In")
+                      and frappe.db.exists("Work Management Approval Stand In", {"user": frappe.session.user}))):
+            # a login with no Farm restriction counts as "every farm" further down, which
+            # must not include somebody who does not work here (2026-12-23)
+            WMG_DENY = "You are not set up to work in Work Management. Ask for a role in it first."
         elif WMG_WRITES.get(action):
             wmg_need = WMG_WRITES.get(action)
             wmg_held = frappe.get_roles()
@@ -746,11 +757,22 @@ def wm_assigner(**kwargs):
         # WHAT THIS SUBMIT IS, AND WHETHER IT MAY (2026-11-12). The assignment named
         # decides it -- not whether a name was sent at all -- so a stale draft or a
         # made-up name cannot skip the checks a new assignment gets.
+        # One crew per plan: hold the plan while this is checked and written, so two
+        # people assigning it at once cannot both pass. The commit ends the read
+        # snapshot, so the second sees the first one's assignment.
+        if planner:
+            frappe.db.commit()
+            frappe.db.get_value("Work Management Planner", planner, "name", for_update=True)
         sb_cur = frappe.db.get_value("Work Management Assigner", asg_name,
             ["workflow_state", "planner_request", "farm"], as_dict=True) if asg_name else None
         sb_pending = 1 if (sb_cur and sb_cur.workflow_state in ("Pending Farm Manager", "Pending HR Head", "Pending GM")) else 0
         if not err and sb_cur and sb_cur.planner_request and planner and sb_cur.planner_request != planner:
             err = "That assignment belongs to another plan (" + str(sb_cur.planner_request) + ")."
+        if not err and sb_cur and not sb_pending and sb_cur.workflow_state not in ("Draft", "Rejected"):
+            # approved while it was open on their screen: saving it used to make a second
+            # live assignment for the same plan (2026-12-23)
+            err = ("This assignment has moved on: it is now " + str(sb_cur.workflow_state) +
+                   ". Refresh, then change its crew from the approved list.")
         if not err and sb_pending:
             # changing a crew mid-approval is the current step's approver's call, and
             # sends it back to the farm manager to see the new crew
@@ -1022,6 +1044,11 @@ def wm_assigner(**kwargs):
                     d.late_note = lt_info["note"]
             if editing:
                 if not submit_now and not editing_pending:
+                    # straight to the row: the workflow has no step from Rejected back to
+                    # Draft and would refuse the save (2026-12-23)
+                    if d.workflow_state != "Draft":
+                        frappe.db.set_value("Work Management Assigner", d.name, "workflow_state", "Draft",
+                                            update_modified=False)
                     d.workflow_state = "Draft"
                 d.save(ignore_permissions=True)
             else:
@@ -1374,16 +1401,29 @@ def wm_assigner(**kwargs):
         if not err:
             # already here? a mistake rather than a decision, so it is refused
             on_roster = {}
+            left_rows = {}
             for r in d.employees:
                 on_roster[r.employee] = (r.status or "Active")
+                if (r.status or "Active") == "Left":
+                    left_rows[r.employee] = r
             dup = []
+            # RELEASED AND BACK (2026-12-23): a worker released by mistake, or back the day
+            # after they left, carries on with the row they had. Refusing them left no way
+            # back at all, since a plan takes only one live assignment.
+            add_back = {}
             for aw in add_who:
-                if aw in on_roster:
+                if aw in left_rows:
+                    lr = left_rows[aw]
+                    if lr.left_date and str(add_from) > str(frappe.utils.add_days(lr.left_date, 1)):
+                        dup.append(aw + " (left " + str(lr.left_date) + ": start them on " +
+                                   str(frappe.utils.add_days(lr.left_date, 1)) + " or earlier to carry on)")
+                    else:
+                        add_back[aw] = lr.name
+                elif aw in on_roster:
                     dup.append(aw + " (" + on_roster[aw] + ")")
             if dup:
                 err = ("Already on this assignment: " + ", ".join(dup[:6]) +
-                    ". Use swap to replace somebody, or release and add them again to "
-                    "restart their tally.")
+                    ". Use swap to replace somebody.")
         if not err:
             # a task worker under the CURRENT settings, or their work could never be
             # paid through this system and recording it would be recording something
@@ -1394,6 +1434,8 @@ def wm_assigner(**kwargs):
                 err = "Not active employees: " + ", ".join(add_off[:6]) + "."
             not_tw = []
             for aw in add_who:
+                if aw in add_back:
+                    continue  # already on this crew: coming back changes nothing about pay
                 ok = frappe.db.sql("""
                     SELECT e.name FROM `tabEmployee` e WHERE e.name = %(n)s AND """ + TW_MATCH + """
                     LIMIT 1
@@ -1457,6 +1499,12 @@ def wm_assigner(**kwargs):
                     wmg_late_comment(nm, ac_late, "Added " + ", ".join(add_who) + " from " + str(add_from))
                 added = []
                 for aw in add_who:
+                    if aw in add_back:
+                        frappe.db.set_value("Work Assignment Employee", add_back[aw],
+                            {"status": "Left" if add_until else "Active", "left_date": add_until or None},
+                            update_modified=False)
+                        added.append(aw)
+                        continue
                     # the parent is submitted, so the row is inserted directly -- the
                     # route a_substitute takes, and it needs no re-approval
                     child = frappe.new_doc("Work Assignment Employee")

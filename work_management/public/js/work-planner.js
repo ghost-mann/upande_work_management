@@ -1726,7 +1726,7 @@
   }
 
   function onFarm(){
-    ST.farm=this.value; ST.picked={}; ST.task=null; ST.taskInfo=null;
+    ST.farm=this.value; ST.picked={}; ST.task=null; ST.taskInfo=null; ST.masterPlan=""; ST.portion=null;
     el("f-block").innerHTML='<option value="">— loading —</option>';
     el("f-task").innerHTML='<option value="">— loading —</option>';
     el("f-blockgrid").innerHTML=""; el("f-kpi").textContent=""; el("f-picked").textContent="";
@@ -1942,6 +1942,9 @@
       if(!p.editable){ toast("You can’t edit this plan ("+p.workflow_state+")"); return; }
       showTab("new");
       ST.editingPlan=p.name;
+      // its own master plan and dates first: the task list and budget are read for them
+      ST.masterPlan=p.master_plan||"";
+      el("f-from").value=p.from_date; el("f-to").value=p.to_date;
       // this request already holds budget, so the gauge must draw only the change
       ST.editTask=p.task; ST.editQty=num(p.quantity); ST.editCost=num(p.total_cost);
       var fs=el("f-farm"); fs.value=p.farm; ST.farm=p.farm;
@@ -2479,6 +2482,7 @@
               daily_target:el("rt-t").value}, "wm_rates").then(function(d){
           if(d.error){ toast(d.error); return; }
           var a=d.affected||{};
+          dropImpact();
           el("rt-panel").insertAdjacentHTML("beforeend",
             '<div class="rt-impact"><h4>What is priced in '+esc(d.old_uom||"the old unit")+'</h4>'+
             '<div>Master plan lines: <b>'+fmt(a.master_plan_lines)+'</b> · Planner requests: <b>'+
@@ -2505,7 +2509,13 @@
     }
   }
 
+  // one preview at a time: a second one left the first on the page, and Apply then
+  // read whichever tick boxes and button came first
+  function dropImpact(){
+    document.querySelectorAll("#rt-panel .rt-impact").forEach(function(x){ x.parentNode.removeChild(x); });
+  }
   function renderImpact(d){
+    dropImpact();
     var h='<div class="rt-impact"><h4>Correcting '+esc(taskName(d.task))+' · '+fmt(d.old_rate,6)+' → '+
           fmt(d.new_rate,6)+' for '+esc(d.valid_from)+' → '+esc(d.valid_to||"open")+'</h4>';
     if((d.master_plans||[]).length){

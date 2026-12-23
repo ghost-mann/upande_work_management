@@ -24,6 +24,9 @@ def bulk_cancel(docnames):
 	docnames = frappe.parse_json(docnames) if isinstance(docnames, str) else docnames
 	cancelled, skipped = [], []
 	for name in docnames:
+		# a refusal comes from on_update, after the row is already written: without
+		# going back to here it was reported as skipped and saved as Cancelled
+		frappe.db.savepoint("wm_bulk_cancel")
 		try:
 			doc = frappe.get_doc("Work Management Payment", name)
 			if doc.workflow_state not in ("Unpaid", "Paid"):
@@ -33,6 +36,7 @@ def bulk_cancel(docnames):
 			doc.save()
 			cancelled.append(name)
 		except Exception as e:
+			frappe.db.rollback(save_point="wm_bulk_cancel")
 			frappe.clear_last_message()
 			skipped.append({"name": name, "reason": str(e)})
 	return {"cancelled": cancelled, "skipped": skipped}

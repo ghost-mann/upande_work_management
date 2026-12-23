@@ -7,11 +7,12 @@ import json
 
 import frappe
 
-from work_management.api.config import get_config
+from work_management.api.config import get_config, require_desk_user
 
 
 @frappe.whitelist()
 def wm_payment(**kwargs):
+    require_desk_user()
     _cfg = get_config()
     FARM_PROJECT = _cfg["farm_project"]
     DEFAULT_COMPANY = _cfg["default_company"]
@@ -22,6 +23,7 @@ def wm_payment(**kwargs):
     STAGE_ROWS = _cfg["stage_rows"]
     STAGE_STATES = _cfg["stage_states"]
     CAPABILITIES = _cfg["capabilities"]
+    STAFF_ROLES = _cfg["staff_roles"]
     ALLOW_CONCURRENT_PLANS = _cfg["allow_concurrent_master_plans"]
     ALLOW_SPLIT_DAY = _cfg["allow_split_day"]
     STANDARD_DAY = _cfg["standard_day"]
@@ -250,6 +252,9 @@ def wm_payment(**kwargs):
     # cannot be allowed to approve, purge or re-price anything. Reads stay GET. The
     # capability named against an action is the Settings grant it needs; "" means
     # the action makes its own role and farm checks further down.
+    # Who counts as somebody working with this system: any role an approval step or a
+    # permission in Settings names, plus the farm roles it has always known. Changing
+    # anything needs one of these (or a stand-in entry), whatever finer check follows.
     WMG_WRITES = {
         "pay_bulk_review": "", "pay_bulk_submit": "send_payment",
         "pay_bulk_withdraw": "send_payment", "pay_fix_duplicates": "repair_payments",
@@ -265,6 +270,12 @@ def wm_payment(**kwargs):
         if frappe.request and frappe.request.method != "POST":
             WMG_DENY = ("This changes data, so it has to be sent from the screen (as a POST), "
                         "not opened as a link.")
+        elif not ([r for r in frappe.get_roles() if r in STAFF_ROLES] or frappe.session.user == "Administrator"
+                  or (frappe.db.exists("DocType", "Work Management Approval Stand In")
+                      and frappe.db.exists("Work Management Approval Stand In", {"user": frappe.session.user}))):
+            # a login with no Farm restriction counts as "every farm" further down, which
+            # must not include somebody who does not work here (2026-12-23)
+            WMG_DENY = "You are not set up to work in Work Management. Ask for a role in it first."
         elif WMG_WRITES.get(action):
             wmg_need = WMG_WRITES.get(action)
             wmg_held = frappe.get_roles()
@@ -1414,6 +1425,7 @@ def wm_payment(**kwargs):
             out["error"] = "Only payments awaiting accounts can be returned (state: " + str(cur) + ")"
         elif frappe.db.sql("""
             SELECT sd.parent FROM `tabSalary Detail` sd
+            INNER JOIN `tabSalary Slip` ss ON ss.name = sd.parent AND ss.docstatus < 2
             INNER JOIN `tabAdditional Salary` a ON a.name = sd.additional_salary
             WHERE a.ref_doctype = 'Work Management Payment' AND a.ref_docname = %(n)s LIMIT 1
         """, {"n": nm}, as_dict=True):
@@ -1814,12 +1826,9 @@ def wm_payment(**kwargs):
                             # setting the pay day to the closing day pays on that day.
                             # A chosen range skips the search - its own end date is the
                             # pay date, not a day found by walking forward from it.
-                            pd_val = dto
-                            if not wk_days:
-                                pd_guard = 0
-                                while frappe.utils.getdate(pd_val).weekday() != wk_pay_idx and pd_guard < 7:
-                                    pd_val = frappe.utils.add_days(pd_val, 1)
-                                    pd_guard = pd_guard + 1
+                            # The date worked out and checked above: a leaver's is their
+                            # relieving date, not the week's pay day (2026-12-23).
+                            pd_val = wm_pay_on
                             d.payroll_date = pd_val
                             d.prepared_by = frappe.session.user
                             try:
@@ -2216,12 +2225,9 @@ def wm_payment(**kwargs):
                         # payroll date = the first pay day on or after the week ends.
                         # A chosen range skips the search - its own end date is the
                         # pay date, not a day found by walking forward from it.
-                        pd_val = dto
-                        if not bw_days:
-                            pd_guard = 0
-                            while frappe.utils.getdate(pd_val).weekday() != bw_pay_idx and pd_guard < 7:
-                                pd_val = frappe.utils.add_days(pd_val, 1)
-                                pd_guard = pd_guard + 1
+                        # The date worked out and checked above: a leaver's is their
+                        # relieving date, not the week's pay day (2026-12-23).
+                        pd_val = bw_pay_on
                         d.payroll_date = pd_val
                         d.prepared_by = frappe.session.user
                         try:
@@ -2462,7 +2468,7 @@ def wm_payment(**kwargs):
         base_rows = frappe.db.sql("""
             SELECT we.name rowname, we.employee, we.employee_name, ac.farm, ac.task,
                    ac.name actuals, we.work_date wdate, we.actual_quantity qty,
-                   we.amount, IFNULL(we.paid,0) paid, we.payment_ref run_ref,
+                   we.amount, IFNULL(we.holiday_extra,0) hx, IFNULL(we.paid,0) paid, we.payment_ref run_ref,
                    ac.rate doc_rate, IFNULL(we.count_in_payroll,0) in_pay,
                    ac.entered_by entered_by, we.hours hours,
                    p3.uom plan_uom, p3.daily_target dtarget
@@ -2570,7 +2576,8 @@ def wm_payment(**kwargs):
             # amount should equal qty x doc rate for payroll rows
             if frappe.utils.cint(r.in_pay) and frappe.utils.flt(r.doc_rate) > 0:
                 expect = frappe.utils.flt(r.qty) * frappe.utils.flt(r.doc_rate)
-                if abs(expect - frappe.utils.flt(r.amount)) > 0.5:
+                # holiday double pay rides on top of quantity x rate: compare the base
+                if abs(expect - (frappe.utils.flt(r.amount) - frappe.utils.flt(r.hx))) > 0.5:
                     rr3 = dict(rr)
                     rr3["expected"] = expect
                     rr3["rate"] = frappe.utils.flt(r.doc_rate)
@@ -2750,7 +2757,13 @@ def wm_payment(**kwargs):
         # although the doc has a rate and the worker is (now) a Task Worker. Happens
         # when the employment-type lookup failed at entry time. ----
         b_nopay = []
-        npconds = "ac.workflow_state='CONFIRMED' AND we.actual_quantity > 0 AND IFNULL(we.amount,0) <= 0 AND IFNULL(ac.rate,0) > 0 AND IFNULL(we.paid,0) = 0 AND we.work_date BETWEEN %s AND %s"
+        # a day zeroed on purpose (marked Absent, or fixed in a payroll check) is not a
+        # lookup failure, and Revalue must never put its pay back (2026-12-23)
+        npconds = ("ac.workflow_state='CONFIRMED' AND we.actual_quantity > 0 AND IFNULL(we.amount,0) <= 0"
+                   " AND IFNULL(ac.rate,0) > 0 AND IFNULL(we.paid,0) = 0 AND we.work_date BETWEEN %s AND %s"
+                   " AND IFNULL(we.payroll_check,'') = ''"
+                   " AND NOT EXISTS (SELECT 1 FROM `tabWork Management Payroll Check Fix` nfx"
+                   "                 WHERE nfx.zeroed_row = we.name AND nfx.kind = 'zeroed')")
         npparams = [dfrom, dto]
         if farm_list_d:
             npconds = npconds + " AND TRIM(ac.farm) IN %s"
@@ -2915,9 +2928,15 @@ def wm_payment(**kwargs):
             for rn in rn_list[:300]:
                 row = frappe.db.get_value("Work Actuals Employee", rn,
                     ["name", "parent", "employee", "employee_name", "work_date",
-                     "actual_quantity", "amount", "paid"], as_dict=True)
+                     "actual_quantity", "amount", "paid", "payroll_check"], as_dict=True)
                 if not row:
                     errors.append({"rowname": rn, "error": "not found"})
+                    continue
+                if row.payroll_check:
+                    errors.append({"rowname": rn, "error": "in payroll check " + str(row.payroll_check)})
+                    continue
+                if frappe.db.exists("Work Management Payroll Check Fix", {"zeroed_row": rn, "kind": "zeroed"}):
+                    errors.append({"rowname": rn, "error": "set to 0 on purpose (Absent, or a payroll check fix)"})
                     continue
                 if frappe.utils.cint(row.paid):
                     errors.append({"rowname": rn, "error": "already paid"})
@@ -3203,6 +3222,7 @@ def wm_payment(**kwargs):
                     continue
                 if frappe.db.sql("""
                     SELECT sd.parent FROM `tabSalary Detail` sd
+                    INNER JOIN `tabSalary Slip` ss ON ss.name = sd.parent AND ss.docstatus < 2
                     INNER JOIN `tabAdditional Salary` a ON a.name = sd.additional_salary
                     WHERE a.ref_doctype = 'Work Management Payment' AND a.ref_docname = %(n)s LIMIT 1
                 """, {"n": nm}, as_dict=True):
@@ -3267,6 +3287,7 @@ def wm_payment(**kwargs):
             pq_used = {}
             for u in frappe.db.sql("""
                 SELECT a.ref_docname n FROM `tabSalary Detail` sd
+                INNER JOIN `tabSalary Slip` ss ON ss.name = sd.parent AND ss.docstatus < 2
                 INNER JOIN `tabAdditional Salary` a ON a.name = sd.additional_salary
                 WHERE a.ref_doctype = 'Work Management Payment' AND a.ref_docname IN %(p)s
             """, {"p": tuple(pq_names)}, as_dict=True):
@@ -3777,6 +3798,12 @@ def wm_payment(**kwargs):
                             WHERE hr.role = 'General Manager' AND hr.parenttype = 'User' AND u.enabled = 1
                               AND u.name NOT IN ('Administrator', 'Guest')"""):
                         got.append(u[0])
+                # and the GM's stand-ins: when the GM took the HR step, only they can approve
+                if frappe.db.exists("DocType", "Work Management Approval Stand In"):
+                    for u in frappe.db.sql("""SELECT DISTINCT user FROM `tabWork Management Approval Stand In`
+                            WHERE parent = 'Work Management Settings' AND stage = 'check_gm'
+                              AND IFNULL(user, '') != ''"""):
+                        got.append(u[0])
             clean = []
             for g in got:
                 if g and g not in clean and g != frappe.session.user:
@@ -4108,7 +4135,7 @@ def wm_payment(**kwargs):
                   AND IFNULL(we.amount, 0) > 0 AND IFNULL(we.count_in_payroll, 0) = 1
                   AND IFNULL(we.paid, 0) = 0 AND IFNULL(we.payment_ref, '') = ''
                   AND IFNULL(we.payroll_check, '') IN ('', %(c)s)
-                  AND we.work_date BETWEEN %(f)s AND %(t)s"""
+                  AND we.work_date BETWEEN %(f)s AND %(t)s""" + TW_ONLY
             if farm:
                 base = base + " AND ac.farm = %(farm)s"
             if keys:
@@ -4294,6 +4321,14 @@ def wm_payment(**kwargs):
             return pc_hr or (owner in pc_fm)
 
         pc_name = frappe.form_dict.get("check")
+        if action not in ("chk_list", "chk_detail", "chk_issues", "chk_dup_groups", "chk_dup_detail"):
+            # ONE WRITE AT A TIME (2026-12-23). Two farm managers approving in the same
+            # seconds each read the other as still Pending, and neither moved the check on;
+            # a double click logged everything twice. The commit ends the read snapshot
+            # taken so far, so what follows sees what the write before it did.
+            if not frappe.db.sql("SELECT GET_LOCK('wmpc-write', 60)")[0][0]:
+                frappe.throw("Somebody else is working on a payroll check. Try again in a minute.")
+            frappe.db.commit()
         pc = wmpc_get(pc_name) if pc_name else None
         pc_reason = (frappe.form_dict.get("reason") or "").strip()
 
@@ -4320,6 +4355,8 @@ def wm_payment(**kwargs):
                   AND NOT EXISTS (SELECT 1 FROM `tabWork Management Payroll Check` o
                                   WHERE o.status NOT IN ('Sent', 'Cancelled') AND o.is_top_up = 1
                                     AND we.work_date BETWEEN o.period_from AND o.period_to)
+                  -- only what a top-up could pay, or the banner never clears
+                  """ + TW_ONLY + """
                 GROUP BY ac.farm ORDER BY ac.farm
             """, as_dict=True)
             out["me"] = {"fm_farms": pc_fm, "approve_farms": pc_fm_appr, "hr": pc_hr, "gm": pc_gm, "gm_si": 1 if pc_gm_si else 0,
@@ -4368,6 +4405,7 @@ def wm_payment(**kwargs):
                       EXISTS (SELECT 1 FROM `tabWork Actuals Employee` w1 WHERE w1.parent = ac.name
                               AND w1.parenttype = 'Work Management Actuals' AND w1.work_date BETWEEN %(f)s AND %(t)s
                               """ + (" AND IFNULL(w1.payroll_check, '') = '' AND IFNULL(w1.paid, 0) = 0 AND w1.amount > 0"
+                                     + TW_ONLY.replace("we.employee", "w1.employee")
                                      if ctop else "") + """)
                       """ + ("" if ctop else """OR (ac.workflow_state != 'CONFIRMED' AND ac.from_date <= %(t)s AND ac.to_date >= %(f)s)""") + """)
                     ORDER BY ac.farm""", {"f": cf, "t": ct}):
@@ -4627,8 +4665,11 @@ def wm_payment(**kwargs):
             if not herr:
                 # the pay approved is the pay with holiday double pay settled; after the GM
                 # approves, the rows are locked and never change again
-                if frappe.call("work_management.holiday_pay.settle", date_from=pc.period_from, date_to=pc.period_to)["rows"]:
-                    wmpc_totals(pc)
+                frappe.call("work_management.holiday_pay.settle", date_from=pc.period_from, date_to=pc.period_to)
+                # always, and read back: HR's own fixes at this step change the total the
+                # GM is mailed and asked to approve
+                wmpc_totals(pc)
+                pc = wmpc_get(pc.name)
                 dl = [x for x in wmpc_duplicates(pc.period_from, pc.period_to, None) if not x["paid_twice"]]
                 uf = wmpc_unfinished(pc.period_from, pc.period_to, None) if not pc.is_top_up else []
                 hi = wmi_issues(pc, None)
@@ -4641,14 +4682,6 @@ def wm_payment(**kwargs):
                     herr = (str(len(dl)) + " duplicate day(s), " + str(len(uf)) + " unfinished record(s) and " +
                             str(len(oi)) + " open issue(s) are still in these dates. Fix or acknowledge them, "
                             "or send the check back.")
-                    # say so when the blocker is the approver's own records: he cannot clear them
-                    own = [i for i in oi if i["code"] in ("self_approved", "approval_gap") and frappe.session.user in
-                           frappe.db.get_value("Work Management Actuals", i["doc"],
-                                               ["entered_by", "owner", "fm_approved_by", "hr_approved_by", "gm_approved_by"])]
-                    if own:
-                        herr += (" " + str(len(own)) + " of the open issues are on records you entered or approved, so "
-                                 "you cannot acknowledge them: ask " + ("HR or the GM" if is_hr_step else
-                                 "the GM's stand-in") + " to acknowledge them, or send the check back.")
             if herr:
                 out["error"] = herr
             elif is_hr_step:
@@ -4747,7 +4780,8 @@ def wm_payment(**kwargs):
                     cn["amount"] = cn["amount"] + i["amount"]
                 counts[k] = cn
             out["counts"] = [counts[k] for k in sorted(counts.keys())]
-            out["issues"] = iss[:1500]
+            # open ones first: past the cap they could be neither seen nor cleared
+            out["issues"] = sorted(iss, key=lambda i: 1 if i["acked"] else 0)[:1500]
             out["issues_total"] = len(iss)
             out["me"] = {"fm_farms": pc_fm, "hr": pc_hr, "gm": pc_gm, "gm_si": 1 if pc_gm_si else 0}
 
@@ -4776,16 +4810,13 @@ def wm_payment(**kwargs):
                         ak_err = "That issue is no longer open (" + kk + ")."
                     elif not wmi_may(ak_now[kk]["owner"]):
                         ak_err = "Only " + ak_now[kk]["owner"] + " can acknowledge this."
-                    elif ak_code in ("self_approved", "approval_gap") and frappe.session.user in frappe.db.get_value(
-                            "Work Management Actuals", ak_now[kk]["doc"],
-                            ["entered_by", "owner", "fm_approved_by", "hr_approved_by", "gm_approved_by"]):
-                        ak_err = "You entered or approved " + ak_now[kk]["doc"] + ", so somebody else must acknowledge it."
                     if ak_err:
                         break
             if ak_err:
                 out["error"] = ak_err
             else:
-                for kk in ak_keys:
+                ak_new = [kk for kk in ak_keys if not ak_now[kk]["acked"]]
+                for kk in ak_new:
                     i = ak_now[kk]
                     if i["key"] == i["doc"]:
                         dv = frappe.db.get_value("Work Management Actuals", i["doc"], ["total_payment", "entered_by", "owner",
@@ -4808,10 +4839,16 @@ def wm_payment(**kwargs):
                     fx.amount_before = i["amount"]
                     fx.fixed_by = frappe.session.user
                     fx.fixed_at = frappe.utils.now()
-                    fx.reason = ak_reason
+                    own = ""
+                    # whoever is on the record may clear it (the user, 2026-12-23): the GM approves
+                    # every record, so refusing him locked the check. The log says it was their own.
+                    if i["key"] == i["doc"] and frappe.session.user in (dv.entered_by or dv.owner, dv.fm_approved_by,
+                            dv.hr_approved_by, dv.gm_approved_by):
+                        own = " (entered or approved the record themselves)"
+                    fx.reason = ak_reason + own
                     fx.insert(ignore_permissions=True)
                 frappe.db.commit()
-                out["acknowledged"] = len(ak_keys)
+                out["acknowledged"] = len(ak_new)
 
         elif action == "chk_fix_row":
             fr_code = frappe.form_dict.get("code")
@@ -4952,7 +4989,8 @@ def wm_payment(**kwargs):
                     for cx in dp["copies"]:
                         if cx.row != keepers[0].row and not cx.payment_ref and not frappe.utils.cint(cx.paid) \
                                 and cx.payroll_check in ("", pc.name) \
-                                and not [f for f in pc.farms if f.farm == cx.farm and f.status == "Approved"]:
+                                and (dp["owner"] == "HR" or
+                                     not [f for f in pc.farms if f.farm == cx.farm and f.status == "Approved"]):
                             gf_todo.append((dp, cx))
                 if not gf_err and not gf_todo:
                     gf_err = "Nothing left to fix in that group."
@@ -5083,12 +5121,14 @@ def wm_payment(**kwargs):
                 WHERE c.status = 'Approved'
                   AND EXISTS (SELECT 1 FROM `tabWork Actuals Employee` w1 WHERE w1.payroll_check = c.name)
                   AND NOT EXISTS (SELECT 1 FROM `tabWork Actuals Employee` w2 WHERE w2.payroll_check = c.name
-                                  AND IFNULL(w2.payment_ref, '') = '')""", as_dict=True):
+                                  AND IFNULL(w2.payment_ref, '') = '' AND w2.amount > 0)""", as_dict=True):
             frappe.db.set_value("Work Management Payroll Check", pcs.name, {"status": "Sent", "sent_at": frappe.utils.now()})
         frappe.db.commit()
 
     if action in ("pay_worker_submit", "pay_bulk_submit"):
         frappe.db.sql("SELECT RELEASE_LOCK('wmpay-send')")
+    if action.startswith("chk_"):
+        frappe.db.sql("SELECT RELEASE_LOCK('wmpc-write')")
 
     return out
 
@@ -5109,6 +5149,17 @@ def raise_additional_salary_for_payment(payment_name, employee, employee_name, s
     from hrms.payroll.doctype.salary_structure_assignment.salary_structure_assignment import (
         get_employee_currency,
     )
+
+    # hrms takes an Additional Salary into the slip whose dates cover it. Once that
+    # slip is submitted no other will, so the money would be marked sent and never
+    # paid (2026-12-23). Say so instead.
+    closed = frappe.db.sql("""SELECT name, start_date, end_date FROM `tabSalary Slip`
+        WHERE employee = %s AND docstatus = 1 AND %s BETWEEN start_date AND end_date
+        ORDER BY creation DESC LIMIT 1""", (employee, payroll_date), as_dict=True)
+    if closed:
+        frappe.throw(frappe._("payroll for {0} to {1} is already closed for this worker (Salary Slip {2}), so work "
+            "paid on {3} would never reach them. Send it with a chosen day range that ends after {1}.").format(
+            closed[0].start_date, closed[0].end_date, closed[0].name, payroll_date))
 
     asal = frappe.new_doc("Additional Salary")
     asal.employee = employee

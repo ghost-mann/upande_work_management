@@ -30,7 +30,9 @@ class TestTheGeneratedFilesAreNotHandEdited(unittest.TestCase):
 		if not mirror.present() or not os.path.exists(CHECKER):
 			raise unittest.SkipTest("mirror not checked out at " + mirror.ROOT)
 		done = subprocess.run([sys.executable, CHECKER], capture_output=True,
-			text=True, cwd=mirror.ROOT)
+			text=True, cwd=mirror.ROOT,
+			# compare with THIS checkout of the app, which may be a worktree
+			env=dict(os.environ, WM_APP=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 		# stdout carries the per-file line and the first differing line number,
 		# which is the whole value of the failure -- so put it in the message.
 		self.assertEqual(done.returncode, 0,

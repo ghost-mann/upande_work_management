@@ -182,8 +182,8 @@ class TestActualsScreenSave(unittest.TestCase):
 		self.assertIn("row.holiday_decided_by", chunk)
 
 	def test_pay_change_compares_settled_totals(self):
-		i = ACT.index("if ep_before and abs(")
-		chunk = ACT[i - 700:i]
+		i = ACT.index("if ep_before and (ep_moved or abs(")
+		chunk = ACT[i - 1200:i]
 		self.assertIn('d.total_payment = frappe.db.get_value("Work Management Actuals", d.name, "total_payment")', chunk)
 
 	def test_screen_gets_the_settled_total(self):

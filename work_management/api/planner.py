@@ -7,11 +7,12 @@ import json
 
 import frappe
 
-from work_management.api.config import get_config
+from work_management.api.config import get_config, require_desk_user
 
 
 @frappe.whitelist()
 def wm_planner(**kwargs):
+    require_desk_user()
     _cfg = get_config()
     FARM_PROJECT = _cfg["farm_project"]
     DEFAULT_COMPANY = _cfg["default_company"]
@@ -22,6 +23,7 @@ def wm_planner(**kwargs):
     STAGE_ROWS = _cfg["stage_rows"]
     STAGE_STATES = _cfg["stage_states"]
     CAPABILITIES = _cfg["capabilities"]
+    STAFF_ROLES = _cfg["staff_roles"]
     ALLOW_CONCURRENT_PLANS = _cfg["allow_concurrent_master_plans"]
     ALLOW_SPLIT_DAY = _cfg["allow_split_day"]
     STANDARD_DAY = _cfg["standard_day"]
@@ -250,6 +252,9 @@ def wm_planner(**kwargs):
     # cannot be allowed to approve, purge or re-price anything. Reads stay GET. The
     # capability named against an action is the Settings grant it needs; "" means
     # the action makes its own role and farm checks further down.
+    # Who counts as somebody working with this system: any role an approval step or a
+    # permission in Settings names, plus the farm roles it has always known. Changing
+    # anything needs one of these (or a stand-in entry), whatever finer check follows.
     WMG_WRITES = {
         "approve": "", "reject": "", "submit": "", "week_approve": "", "week_return": ""
     }
@@ -258,6 +263,12 @@ def wm_planner(**kwargs):
         if frappe.request and frappe.request.method != "POST":
             WMG_DENY = ("This changes data, so it has to be sent from the screen (as a POST), "
                         "not opened as a link.")
+        elif not ([r for r in frappe.get_roles() if r in STAFF_ROLES] or frappe.session.user == "Administrator"
+                  or (frappe.db.exists("DocType", "Work Management Approval Stand In")
+                      and frappe.db.exists("Work Management Approval Stand In", {"user": frappe.session.user}))):
+            # a login with no Farm restriction counts as "every farm" further down, which
+            # must not include somebody who does not work here (2026-12-23)
+            WMG_DENY = "You are not set up to work in Work Management. Ask for a role in it first."
         elif WMG_WRITES.get(action):
             wmg_need = WMG_WRITES.get(action)
             wmg_held = frappe.get_roles()
@@ -911,6 +922,11 @@ def wm_planner(**kwargs):
                 if editing:
                     # keep it a draft unless they explicitly submit; reset a Rejected back to Draft on save
                     if not submit_now:
+                        # straight to the row: the workflow has no step back to Draft and would
+                        # refuse the save (2026-12-23)
+                        if d.workflow_state != "Draft":
+                            frappe.db.set_value("Work Management Planner", d.name, "workflow_state", "Draft",
+                                                update_modified=False)
                         d.workflow_state = "Draft"
                     d.save(ignore_permissions=True)
                 else:

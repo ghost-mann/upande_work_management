@@ -7,11 +7,12 @@ import json
 
 import frappe
 
-from work_management.api.config import get_config
+from work_management.api.config import get_config, require_desk_user
 
 
 @frappe.whitelist()
 def wm_rates(**kwargs):
+    require_desk_user()
     _cfg = get_config()
     FARM_PROJECT = _cfg["farm_project"]
     DEFAULT_COMPANY = _cfg["default_company"]
@@ -22,6 +23,7 @@ def wm_rates(**kwargs):
     STAGE_ROWS = _cfg["stage_rows"]
     STAGE_STATES = _cfg["stage_states"]
     CAPABILITIES = _cfg["capabilities"]
+    STAFF_ROLES = _cfg["staff_roles"]
     ALLOW_CONCURRENT_PLANS = _cfg["allow_concurrent_master_plans"]
     ALLOW_SPLIT_DAY = _cfg["allow_split_day"]
     STANDARD_DAY = _cfg["standard_day"]
@@ -104,6 +106,9 @@ def wm_rates(**kwargs):
     # cannot be allowed to approve, purge or re-price anything. Reads stay GET. The
     # capability named against an action is the Settings grant it needs; "" means
     # the action makes its own role and farm checks further down.
+    # Who counts as somebody working with this system: any role an approval step or a
+    # permission in Settings names, plus the farm roles it has always known. Changing
+    # anything needs one of these (or a stand-in entry), whatever finer check follows.
     WMG_WRITES = {
         "apply_wage": "set_rates", "backfill": "set_rates", "classify": "set_rates",
         "correct_apply": "set_rates", "new_rate": "set_rates", "recalc": "set_rates",
@@ -116,6 +121,12 @@ def wm_rates(**kwargs):
         if frappe.request and frappe.request.method != "POST":
             WMG_DENY = ("This changes data, so it has to be sent from the screen (as a POST), "
                         "not opened as a link.")
+        elif not ([r for r in frappe.get_roles() if r in STAFF_ROLES] or frappe.session.user == "Administrator"
+                  or (frappe.db.exists("DocType", "Work Management Approval Stand In")
+                      and frappe.db.exists("Work Management Approval Stand In", {"user": frappe.session.user}))):
+            # a login with no Farm restriction counts as "every farm" further down, which
+            # must not include somebody who does not work here (2026-12-23)
+            WMG_DENY = "You are not set up to work in Work Management. Ask for a role in it first."
         elif WMG_WRITES.get(action):
             wmg_need = WMG_WRITES.get(action)
             wmg_held = frappe.get_roles()
@@ -447,7 +458,10 @@ def wm_rates(**kwargs):
         if not rc_from:
             out["error"] = "from_date is required"
         else:
-            rc_conds = "we.work_date >= %(from_date)s AND IFNULL(we.paid,0) = 0 AND IFNULL(we.amount,0) > 0"
+            # nothing the GM has approved in a payroll check changes under him (2026-12-23)
+            rc_conds = ("we.work_date >= %(from_date)s AND IFNULL(we.paid,0) = 0 AND IFNULL(we.amount,0) > 0"
+                        " AND NOT EXISTS (SELECT 1 FROM `tabWork Management Payroll Check` lk"
+                        " WHERE lk.name = we.payroll_check AND lk.status IN ('Approved', 'Sent'))")
             rc_params = {"from_date": rc_from}
             if rc_to:
                 rc_conds = rc_conds + " AND we.work_date <= %(to_date)s"
@@ -1235,6 +1249,11 @@ def wm_rates(**kwargs):
                 LEFT JOIN `tabWork Management Payment` p ON p.name = we.payment_ref
                 WHERE ac.task = %(t)s AND we.work_date >= %(f)s AND we.work_date <= %(e)s
                   AND IFNULL(we.paid,0) = 0
+                  -- a day set to 0 on purpose (Absent, not in payroll) stays 0, and what the GM
+                  -- approved in a payroll check does not change under him (2026-12-23)
+                  AND we.amount > 0 AND IFNULL(we.count_in_payroll,0) = 1
+                  AND NOT EXISTS (SELECT 1 FROM `tabWork Management Payroll Check` lk
+                                  WHERE lk.name = we.payroll_check AND lk.status IN ('Approved', 'Sent'))
                   AND (we.payment_ref IS NULL OR IFNULL(we.payment_ref,'') = ''
                        OR p.name IS NULL OR IFNULL(p.workflow_state,'') = 'Cancelled')
             """, cp_args, as_dict=True)[0]
@@ -1394,6 +1413,11 @@ def wm_rates(**kwargs):
                     LEFT JOIN `tabWork Management Payment` p ON p.name = we.payment_ref
                     WHERE ac.task = %(t)s AND we.work_date >= %(f)s AND we.work_date <= %(e)s
                       AND IFNULL(we.paid,0) = 0
+                      -- a day set to 0 on purpose (Absent, not in payroll) stays 0, and what the GM
+                      -- approved in a payroll check does not change under him (2026-12-23)
+                      AND we.amount > 0 AND IFNULL(we.count_in_payroll,0) = 1
+                      AND NOT EXISTS (SELECT 1 FROM `tabWork Management Payroll Check` lk
+                                      WHERE lk.name = we.payroll_check AND lk.status IN ('Approved', 'Sent'))
                       AND (we.payment_ref IS NULL OR IFNULL(we.payment_ref,'') = ''
                            OR p.name IS NULL OR IFNULL(p.workflow_state,'') = 'Cancelled')
                 """, ca_args, as_dict=True):

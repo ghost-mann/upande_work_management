@@ -834,6 +834,14 @@ def sync_roles(settings=None, previous=None):
 				granted.append((user, role))
 		user_doc.flags.ignore_permissions = True
 		user_doc.save()
+		# a role profile puts the user's roles back to its own list on save, so the
+		# grant above can quietly not happen: say who still cannot approve
+		kept = set(frappe.get_all("Has Role", filters={"parent": user, "parenttype": "User"}, pluck="role"))
+		lost = sorted(r for r in missing if (user, r) in granted and r not in kept)
+		if lost:
+			granted = [g for g in granted if g[0] != user or g[1] not in lost]
+			frappe.msgprint(_("{0} is listed as an approver but still does not have the role {1}: their role profile does not include it. Add it to the profile.").format(
+				frappe.bold(user), frappe.bold(", ".join(lost))), indicator="orange")
 
 	for user, roles in previously.items():
 		stale = {role for role in roles - desired.get(user, set()) if role in manageable}
@@ -1009,10 +1017,16 @@ def validate_configuration(settings):
 		covered = {row.scope for row in approvers if row.scope}
 		missing = [farm for farm in farms if farm not in covered]
 		if missing:
+			said = _("{0} has approvers for some farms but not {1}. Work for those farms would have nobody to approve it — add an approver, or leave one approver's Farm empty to cover every farm.").format(
+				frappe.bold(stage.label), frappe.bold(", ".join(missing)),
+			)
+			if frappe.flags.in_migrate:
+				# a farm added in Upande Core since the last save is no reason to fail
+				# a whole site's migrate: whoever next saves Settings is told
+				print("Work Management Settings: " + frappe.utils.strip_html(said))
+				continue
 			frappe.throw(
-				_("{0} has approvers for some farms but not {1}. Work for those farms would have nobody to approve it — add an approver, or leave one approver's Farm empty to cover every farm.").format(
-					frappe.bold(stage.label), frappe.bold(", ".join(missing)),
-				),
+				said,
 				title=_("Approval stage would strand a farm"),
 			)
 

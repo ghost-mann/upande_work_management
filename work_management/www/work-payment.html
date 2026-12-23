@@ -420,6 +420,9 @@ body:has(.wm-canvas) .page-content-wrapper {
   box-shadow: 0 10px 22px -10px rgba(10, 10, 10, 0.55);
 }
 :is(#wmp, #wpp, #wap, #acp, #wpay) button.btn.solid:hover:not(:disabled) { opacity: 1; filter: brightness(1.25); background: linear-gradient(135deg, #0a0a0a 0%, #3a3a34 100%); }
+/* the white hover above hid the white text of the green and pay buttons */
+#wpay button.btn.good:hover:not(:disabled) { background: var(--good); }
+#wpay button.btn.pay:hover:not(:disabled) { background: var(--pay); }
 
 /* --- inputs / selects: quiet glass fields --- */
 :is(#wmp, #wpp, #wap, #acp, #wpay) select,

@@ -7,11 +7,12 @@ import json
 
 import frappe
 
-from work_management.api.config import get_config
+from work_management.api.config import get_config, require_desk_user
 
 
 @frappe.whitelist()
 def wm_actuals(**kwargs):
+    require_desk_user()
     _cfg = get_config()
     FARM_PROJECT = _cfg["farm_project"]
     DEFAULT_COMPANY = _cfg["default_company"]
@@ -22,6 +23,7 @@ def wm_actuals(**kwargs):
     STAGE_ROWS = _cfg["stage_rows"]
     STAGE_STATES = _cfg["stage_states"]
     CAPABILITIES = _cfg["capabilities"]
+    STAFF_ROLES = _cfg["staff_roles"]
     ALLOW_CONCURRENT_PLANS = _cfg["allow_concurrent_master_plans"]
     ALLOW_SPLIT_DAY = _cfg["allow_split_day"]
     STANDARD_DAY = _cfg["standard_day"]
@@ -730,6 +732,9 @@ def wm_actuals(**kwargs):
     # cannot be allowed to approve, purge or re-price anything. Reads stay GET. The
     # capability named against an action is the Settings grant it needs; "" means
     # the action makes its own role and farm checks further down.
+    # Who counts as somebody working with this system: any role an approval step or a
+    # permission in Settings names, plus the farm roles it has always known. Changing
+    # anything needs one of these (or a stand-in entry), whatever finer check follows.
     WMG_WRITES = {
         "a_substitute": "", "act_close_confirm": "", "act_close_reject": "",
         "act_close_request": "", "act_fm_approve": "", "act_gm_approve": "",
@@ -742,6 +747,12 @@ def wm_actuals(**kwargs):
         if frappe.request and frappe.request.method != "POST":
             WMG_DENY = ("This changes data, so it has to be sent from the screen (as a POST), "
                         "not opened as a link.")
+        elif not ([r for r in frappe.get_roles() if r in STAFF_ROLES] or frappe.session.user == "Administrator"
+                  or (frappe.db.exists("DocType", "Work Management Approval Stand In")
+                      and frappe.db.exists("Work Management Approval Stand In", {"user": frappe.session.user}))):
+            # a login with no Farm restriction counts as "every farm" further down, which
+            # must not include somebody who does not work here (2026-12-23)
+            WMG_DENY = "You are not set up to work in Work Management. Ask for a role in it first."
         elif WMG_WRITES.get(action):
             wmg_need = WMG_WRITES.get(action)
             wmg_held = frappe.get_roles()
@@ -1237,7 +1248,8 @@ def wm_actuals(**kwargs):
         # Raw SQL (not get_all) so a low-privilege user without doctype read still loads the grid.
         draft = frappe.db.sql("""
             SELECT name, workflow_state FROM `tabWork Management Actuals`
-            WHERE assignment = %s AND workflow_state IN ('Draft','Rejected') AND IFNULL(missing_work_fix, 0) = 0 LIMIT 1
+            WHERE assignment = %s AND workflow_state IN ('Draft','Rejected') AND IFNULL(missing_work_fix, 0) = 0
+              AND docstatus = 0 LIMIT 1
         """, (name,), as_dict=True)
         a["draft_name"] = draft[0].name if draft else None
         a["draft_state"] = draft[0].workflow_state if draft else None
@@ -1336,6 +1348,14 @@ def wm_actuals(**kwargs):
                 err = str(sub_farm) + " is not a farm you are working."
             elif not sub_ok and wmg_farm_err(sub_farm, "record work"):
                 err = wmg_farm_err(sub_farm, "record work")
+            elif wmg_farm_err(sub_farm, "record work") and "System Manager" not in sub_held:
+                # a clerk given particular farms (User Permission on Farm) records work on
+                # those only; one given none still works them all (2026-12-23)
+                sub_mine = frappe.db.get_all("User Permission",
+                    filters={"user": frappe.session.user, "allow": "Farm"}, pluck="for_value")
+                if sub_mine and str(sub_farm).strip() not in [str(x).strip() for x in sub_mine]:
+                    err = ("You record work on " + ", ".join(sorted(set(sub_mine))) + ", and this is on " +
+                           str(sub_farm) + ". Ask that farm's clerk or farm manager.")
         # Submitting crosses a workflow transition; recording the work does not, and
         # stays open to whoever enters it. The step's own configured role gates the
         # submit and System Manager bypasses -- may_take_step()'s rule, which every
@@ -1444,7 +1464,9 @@ def wm_actuals(**kwargs):
                 frappe.db.commit()
                 frappe.db.get_value("Work Management Assigner", assignment, "name", for_update=True)
             existing = frappe.db.get_all("Work Management Actuals",
-                filters={"assignment": assignment, "workflow_state": ["in", ["Draft", "Rejected"]], "missing_work_fix": 0},
+                # docstatus 0: a confirmed record rejected afterwards is cancelled, never resumed
+                filters={"assignment": assignment, "workflow_state": ["in", ["Draft", "Rejected"]], "missing_work_fix": 0,
+                         "docstatus": 0},
                 pluck="name", limit=1)
             live = frappe.db.get_all("Work Management Actuals",
                 filters={"assignment": assignment, "workflow_state": ["in", ["Pending Farm Manager","Pending HR Head","Pending GM","CONFIRMED"]], "missing_work_fix": 0},
@@ -1762,9 +1784,17 @@ def wm_actuals(**kwargs):
                 if editing_pending:
                     # approver updates the pending doc in place, KEEPING its workflow_state
                     d = frappe.get_doc("Work Management Actuals", edit_doc)
+                    ep_days = {(str(x.employee), str(x.work_date)): frappe.utils.flt(x.actual_quantity)
+                               for x in d.employees if frappe.utils.flt(x.actual_quantity) > 0}
                     hp_keep = wm_hp_keep(d)
                     d.set("employees", [])
                 elif existing:
+                    # The workflow's only way out of Rejected is Re-submit, so saving one as a
+                    # Draft again was refused ("transition not allowed from Rejected to Draft")
+                    # and a rejected record could only be deleted and typed again (2026-12-23).
+                    if frappe.db.get_value("Work Management Actuals", existing[0], "workflow_state") == "Rejected":
+                        frappe.db.set_value("Work Management Actuals", existing[0], {"workflow_state": "Draft",
+                            "fm_approved_by": None, "hr_approved_by": None, "gm_approved_by": None}, update_modified=False)
                     d = frappe.get_doc("Work Management Actuals", existing[0])
                     hp_keep = wm_hp_keep(d)
                     d.set("employees", [])
@@ -1982,6 +2012,9 @@ def wm_actuals(**kwargs):
                             elif salaried_only:
                                 completed = 1
                                 d.custom_closed_early = 0
+                            elif frappe.db.get_value("Work Management Planner", a_pr, "custom_close_state") == "Closed":
+                                # closed below target on purpose: there is no more to enter
+                                completed = 1
                             else:
                                 need2 = plan_target2 - projected2
                                 submit_blocked_msg = ("Target not yet completed \\u2014 " + str(projected2) + " of " +
@@ -2003,7 +2036,11 @@ def wm_actuals(**kwargs):
                         d.save(ignore_permissions=True)
                         # the save hook has applied holiday double pay: compare like with like
                         d.total_payment = frappe.db.get_value("Work Management Actuals", d.name, "total_payment")
-                        if ep_before and abs(frappe.utils.flt(d.total_payment) - frappe.utils.flt(ep_before.total_payment)) > 0.5 \
+                        # who is paid for which day matters as much as the total: moving a day
+                        # from one worker to another changes no total
+                        ep_moved = ep_days != {(str(x.employee), str(x.work_date)): frappe.utils.flt(x.actual_quantity)
+                                               for x in d.employees if frappe.utils.flt(x.actual_quantity) > 0}
+                        if ep_before and (ep_moved or abs(frappe.utils.flt(d.total_payment) - frappe.utils.flt(ep_before.total_payment)) > 0.5) \
                                 and (ep_before.fm_approved_by or ep_before.hr_approved_by) \
                                 and ep_before.workflow_state != STAGE_STATE["actuals_farm_manager"]:
                             frappe.db.set_value("Work Management Actuals", d.name, {
@@ -2231,6 +2268,8 @@ def wm_actuals(**kwargs):
 
     elif action == "act_pending":
         stage = frappe.form_dict.get("stage") or "Pending HR Head"
+        if stage not in ("Pending Farm Manager", "Pending HR Head", "Pending GM"):
+            stage = "Pending HR Head"
         fmflt = {"workflow_state": stage}
         if stage == "Pending Farm Manager":
             fmrl = frappe.db.get_all("Has Role", filters={"parent": frappe.session.user}, pluck="role")
@@ -2449,7 +2488,11 @@ def wm_actuals(**kwargs):
                 frappe.db.set_value("Work Management Actuals", nm, "workflow_state", "Rejected", update_modified=False)
                 # who rejected, and when: the same timeline row Frappe's workflow writes for a
                 # desk rejection, so act_rejected answers "rejected by" for both routes
-                frappe.get_doc("Work Management Actuals", nm).add_comment("Workflow", "Rejected")
+                rj_doc = frappe.get_doc("Work Management Actuals", nm)
+                rj_doc.add_comment("Workflow", "Rejected")
+                rj_why = (frappe.form_dict.get("reason") or "").strip()
+                if rj_why:
+                    rj_doc.add_comment("Comment", "Rejected by " + frappe.session.user + ": " + rj_why)
             asg = cur.assignment and frappe.db.get_value("Work Management Assigner", cur.assignment, "planner_request")
             if asg:
                 conf = frappe.db.sql("""

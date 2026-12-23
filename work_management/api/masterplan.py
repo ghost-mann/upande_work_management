@@ -7,11 +7,12 @@ import json
 
 import frappe
 
-from work_management.api.config import get_config
+from work_management.api.config import get_config, require_desk_user
 
 
 @frappe.whitelist()
 def wm_masterplan(**kwargs):
+    require_desk_user()
     _cfg = get_config()
     FARM_PROJECT = _cfg["farm_project"]
     DEFAULT_COMPANY = _cfg["default_company"]
@@ -22,6 +23,7 @@ def wm_masterplan(**kwargs):
     STAGE_ROWS = _cfg["stage_rows"]
     STAGE_STATES = _cfg["stage_states"]
     CAPABILITIES = _cfg["capabilities"]
+    STAFF_ROLES = _cfg["staff_roles"]
     ALLOW_CONCURRENT_PLANS = _cfg["allow_concurrent_master_plans"]
     ALLOW_SPLIT_DAY = _cfg["allow_split_day"]
     STANDARD_DAY = _cfg["standard_day"]
@@ -258,6 +260,9 @@ def wm_masterplan(**kwargs):
     # cannot be allowed to approve, purge or re-price anything. Reads stay GET. The
     # capability named against an action is the Settings grant it needs; "" means
     # the action makes its own role and farm checks further down.
+    # Who counts as somebody working with this system: any role an approval step or a
+    # permission in Settings names, plus the farm roles it has always known. Changing
+    # anything needs one of these (or a stand-in entry), whatever finer check follows.
     WMG_WRITES = {
         "decide_bulk": "", "decide_line": "", "gm_approve": "", "headroom": "", "plans_bulk": "",
         "reject": "", "return_to_consultant": "", "save": "edit_master_plan", "send_to_gm": "",
@@ -268,6 +273,12 @@ def wm_masterplan(**kwargs):
         if frappe.request and frappe.request.method != "POST":
             WMG_DENY = ("This changes data, so it has to be sent from the screen (as a POST), "
                         "not opened as a link.")
+        elif not ([r for r in frappe.get_roles() if r in STAFF_ROLES] or frappe.session.user == "Administrator"
+                  or (frappe.db.exists("DocType", "Work Management Approval Stand In")
+                      and frappe.db.exists("Work Management Approval Stand In", {"user": frappe.session.user}))):
+            # a login with no Farm restriction counts as "every farm" further down, which
+            # must not include somebody who does not work here (2026-12-23)
+            WMG_DENY = "You are not set up to work in Work Management. Ask for a role in it first."
         elif WMG_WRITES.get(action):
             wmg_need = WMG_WRITES.get(action)
             wmg_held = frappe.get_roles()
@@ -821,6 +832,13 @@ def wm_masterplan(**kwargs):
                         row.consultant_state = sv_prev.consultant_state or "Pending"
                         row.consultant_by = sv_prev.consultant_by
                         row.consultant_on = sv_prev.consultant_on
+                    elif sv_post:
+                        # an activity added to a plan already approved, by somebody Settings
+                        # lets correct one: there is no consultant step left to take it
+                        # through, so it is theirs to stand behind (2026-12-23)
+                        row.consultant_state = "OK"
+                        row.consultant_by = frappe.session.user
+                        row.consultant_on = frappe.utils.now()
                     else:
                         # the raiser changed the plan, so every line is up for decision again
                         row.consultant_state = "Pending"
@@ -1573,6 +1591,12 @@ def wm_masterplan(**kwargs):
             out["error"] = (MP_PORTIONS_OVER_MSG + ", ".join([str(frappe.db.get_value("Task", x[0], "subject") or x[0]) for x in
                             frappe.db.sql(MP_PORTIONS_OVER_SQL, {"p": sr_name})]) + MP_PORTIONS_OVER_TAIL)
         else:
+            if not STAGE_ON["masterplan_consultant"]:
+                # nobody will decide the lines, and the planner offers only decided ones
+                for sr_l in frappe.db.get_all("Work Management Master Plan Activity",
+                        filters={"parent": sr_name, "consultant_state": "Pending"}, pluck="name"):
+                    frappe.db.set_value("Work Management Master Plan Activity", sr_l, "consultant_state", "OK",
+                                        update_modified=False)
             frappe.db.set_value("Work Management Master Plan", sr_name,
                                 "workflow_state", STAGE_NEXT["masterplan_submit"])
             frappe.db.commit()

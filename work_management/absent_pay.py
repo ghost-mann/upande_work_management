@@ -118,10 +118,17 @@ def restore_day(employee, day, why=None):
 	for f in fixes:
 		if not (f.reason or "").startswith(TAG) or not f.zeroed_row:
 			continue
-		row = frappe.db.get_value("Work Actuals Employee", f.zeroed_row, ["amount", "paid", "payment_ref"], as_dict=True)
+		row = frappe.db.get_value("Work Actuals Employee", f.zeroed_row, ["amount", "paid", "payment_ref",
+			"payroll_check", "holiday_extra"], as_dict=True)
 		if not row or frappe.utils.flt(row.amount) != 0 or frappe.utils.cint(row.paid) or row.payment_ref:
 			continue
-		frappe.db.set_value("Work Actuals Employee", f.zeroed_row, "amount", f.amount_before, update_modified=False)
+		give = frappe.utils.flt(f.amount_before)
+		if row.payroll_check and frappe.db.get_value("Work Management Payroll Check", row.payroll_check,
+				"status") in holiday_pay.LOCKED_CHECKS:
+			# settle() below leaves an approved check alone, so the holiday extra the
+			# row still carries goes back with it
+			give += frappe.utils.flt(row.holiday_extra)
+		frappe.db.set_value("Work Actuals Employee", f.zeroed_row, "amount", give, update_modified=False)
 		_retotal(f.zeroed_actuals)
 		frappe.db.set_value("Work Management Payroll Check Fix", f.name, "reason",
 			(f.reason or "") + " Restored " + frappe.utils.now()[:16] + ": " + (why or "the Absent record was cancelled") + ".",

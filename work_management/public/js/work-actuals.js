@@ -44,7 +44,8 @@
     // `method` names another screen's script, the way work-planner.js does it --
     // needed only for wm_dashboard's task_names map, which no other script serves.
     var ep="/api/method/"+(method||"wm_actuals");
-    var writes={act_submit:1,act_fm_approve:1,act_hr_approve:1,act_gm_approve:1,act_reject:1,a_substitute:1,a_release:1,a_add_crew:1,act_close_confirm:1,act_close_request:1,act_close_reject:1,act_reopen:1,od_request:1,od_decide:1,ws_notify:1,ws_delete_rejected:1,act_delete:1};
+    var writes={act_submit:1,act_fm_approve:1,act_hr_approve:1,act_gm_approve:1,act_reject:1,a_substitute:1,a_release:1,a_add_crew:1,act_close_confirm:1,act_close_request:1,act_close_reject:1,act_reopen:1,od_request:1,od_decide:1,ws_notify:1,ws_delete_rejected:1,act_delete:1,
+      mw_excuse:1,mw_unexcuse:1,mw_approve:1,mw_send_back:1,mw_ask_hr:1};
     var isWrite=writes[args.action]===1;
     var p=new URLSearchParams();
     for(var k in args){ if(args[k]!==undefined && args[k]!==null) p.append(k,args[k]); }
@@ -76,6 +77,15 @@
     });
     if(!parts.length) return '';
     return '<span style="color:#1d4ed8"><b>Hourly task:</b> on the weekend type the hours worked — '+parts.join(", ")+' is a full day and is paid as '+wk+'</span>';
+  }
+  // what the server will save for a quantity typed on that date (see act_submit): on
+  // an hourly task a short weekend day counts as a weekday's hours. Without it the
+  // target never looked reached and Submit stayed grey.
+  function paidQty(a, iso, q){
+    var f=a.hourly_full_day||{}, wk=Number(f.weekday||8), wd=new Date(iso+"T00:00:00").getDay();
+    var full=wd===6?Number(f.saturday||0):wd===0?Number(f.sunday||0):0;
+    if(!a.hourly || !(full>0) || full>=wk || Number(a.daily_target||0)>wk) return q;
+    return Math.max(q, Math.min(Math.round(q*wk/full*100)/100, wk));
   }
   // HOW LONG A DAY IS, for pre-filling the hours box. Mirrors
   // work_management/split_day.py: Saturday is short and Sunday is not, which is
@@ -411,6 +421,7 @@
     box.querySelectorAll(".asg-row").forEach(function(row){
       row.onclick=function(){
         var name=row.getAttribute("data-asg");
+        if(ST._dirty && name!==ST.asg && !window.confirm("The quantities you typed are not saved. Leave them?")) return;
         var sel=el("ac-asg"); if(sel) sel.value=name;
         onAsg(name);
         // reflect selection highlight
@@ -427,10 +438,15 @@
     var val = (typeof explicitAsg === "string" && explicitAsg)
       ? explicitAsg
       : ((this && this.value) ? this.value : "");
-    ST.asg=val; ST.cells={}; ST.hours={}; ST.confirm={}; ST.detail=null;
+    // an approver's edit belongs to the record it was opened from: picking another
+    // assignment ends it, or the next save would go to the wrong record
+    if(val!==ST.asg && ST._editingDoc){ ST._editingDoc=null; ST._editingStage=null; var eb=el("ac-editbanner"); if(eb) eb.style.display="none"; }
+    ST.asg=val; ST.cells={}; ST.hours={}; ST.confirm={}; ST.detail=null; ST._dirty=false;
+    var asked=(ST._asgSeq=(ST._asgSeq||0)+1);
     el("ac-grid").innerHTML='<div class="empty">Loading…</div>';
     if(!ST.asg){ el("ac-detail").style.display="none"; refresh(); return; }
     return call({action:"act_detail",assignment:ST.asg}).then(function(d){
+      if(asked!==ST._asgSeq) return;   // another assignment was picked while this one loaded
       var a=d.detail||{}; ST.detail=a;
       // if a live (in-review/confirmed) doc blocks entry, warn and lock
       renderDetail(a);
@@ -439,6 +455,9 @@
       ST.hours = a.cell_hours || {};
       renderGrid(a);
       refresh();
+    }).catch(function(e){
+      if(asked!==ST._asgSeq) return;
+      el("ac-grid").innerHTML='<div class="empty">Could not load: '+esc(e&&e.message||e)+'</div>';
     });
   }
 
@@ -448,10 +467,12 @@
     var sel=el("ac-asg");
     if(sel){ sel.value=assignment; }
     ST.asg=assignment; ST.cells={}; ST.hours={}; ST.confirm={}; ST.detail=null;
-    ST._editingDoc=docname; ST._editingStage=stage;
+    ST._editingDoc=docname; ST._editingStage=stage; ST._dirty=false;
+    var asked=(ST._asgSeq=(ST._asgSeq||0)+1);
     el("ac-grid").innerHTML='<div class="empty">Loading…</div>';
     // edit_doc: the server seeds the grid from this pending record and leaves it unlocked
     call({action:"act_detail",assignment:assignment,edit_doc:docname}).then(function(d){
+      if(asked!==ST._asgSeq) return;
       var a=d.detail||{}; ST.detail=a;
       renderDetail(a);
       ST.cells = a.cells || {};
@@ -656,6 +677,11 @@
     call({action:act, assignment:ST.asg, reason:reason, rating:rating}).then(function(d){
       if(d.error){ toast("Error: "+d.error); el("ac-close-go").disabled=false; return; }
       closeCloseModal();
+      if(ST._closeIsGm && (d.skipped_duplicates||[]).length){
+        window.alert("The plan is closed, but "+d.skipped_duplicates.length+" record"+(d.skipped_duplicates.length>1?"s were":" was")+
+          " left out because a worker already has work on the same day, or it was not ticked:\n\n• "+d.skipped_duplicates.join("\n• ")+
+          "\n\nOpen each one, correct it and submit it. It is not paid until then.");
+      }
       if(ST._closeIsGm){
         toast("Plan closed — "+fmt(d.finalised_actuals||0)+" actuals sent on for approval"+(d.fm_step_taken?" ("+fmt(d.fm_step_taken)+" approved by you as farm manager)":"")+" · "+fmt(d.fulfilled_qty)+"/"+fmt(d.target_qty)+" done");
       } else {
@@ -683,7 +709,9 @@
     // all workers released? (plan closed early -> everyone marked Left)
     var anyActive=false;
     for(var wi=0; wi<workers.length; wi++){ if((workers[wi].status||"Active")!=="Left"){ anyActive=true; break; } }
-    if(!anyActive){
+    // a record sent back, or left out of an early close, is still finished here: every
+    // released worker keeps the days up to the day they left
+    if(!anyActive && !a.draft_name && !a.live_name && !ST._editingDoc){
       var closedNote = a.close_state==="Closed" ? "This plan was closed early." : "All workers on this assignment have been released.";
       box.innerHTML='<div class="empty" style="line-height:1.6">'+
         '<b>'+esc(closedNote)+'</b><br>'+
@@ -820,6 +848,7 @@
         var key=ck(inp.getAttribute("data-emp"), inp.getAttribute("data-date"));
         var v=parseFloat(inp.value);
         if(isNaN(v)||v<=0){ delete ST.cells[key]; } else { ST.cells[key]=v; }
+        ST._dirty=true;
         recompute(a);
       };
     });
@@ -879,6 +908,7 @@
       days.forEach(function(iso){
         if(!cellActive(w,iso)) return;   // skip cells outside this worker's active window
         var q=srcCells[ck(w.employee,iso)]||0;
+        if(!a.live_name) q=paidQty(a, iso, q);   // a saved record already holds the paid hours
         if(q>0){
           wtot[w.employee]+=q; dtot[iso]+=q; grand+=q;
           people[w.employee]=1;
@@ -925,7 +955,8 @@
     updatePickerRowLive(ST.asg, target, projected);
     var locked=a.live_name?true:false;
     // "completed" = plan reaches 100% of target OR the crew is salaried-only (paid fixed, not qty x rate)
-    var complete = (target>0 && Math.abs(projected-target) < 0.0001) || (salariedOnly && !noTarget);
+    var complete = (target>0 && Math.abs(projected-target) < 0.0001) || (salariedOnly && !noTarget)
+      || (a.close_state==="Closed" && !over && !noTarget);   // closed below target on purpose
     // DRAFT: allowed whenever there is qty entered, target exists, not over, not locked
     var draftReady = ST.asg && grand>0 && !locked && !over && !noTarget;
     // SUBMIT: when plan qty is completed (100%) OR salaried-only (documented balance)
@@ -1060,7 +1091,7 @@
       else if(ST._editingDoc){ toast("Updated "+d.name+" · "+fmt(d.total_actual_qty)+" "+(ST.detail&&ST.detail.uom?ST.detail.uom:"")); var bn=el("ac-editbanner"); if(bn){bn.style.display="none";} ST._editingDoc=null; ST._editingStage=null; }
       else toast((submitNow?"Submitted ":"Draft saved ")+d.name+" · "+fmt(d.total_actual_qty)+" "+(ST.detail&&ST.detail.uom?ST.detail.uom:"")+" · KES "+fmt(d.total_payment,2));
       if(submitNow && !d.submit_blocked){
-        ST.asg=null; ST.cells={}; ST.hours={}; ST.confirm={}; ST.detail=null;
+        ST._dirty=false; ST.asg=null; ST.cells={}; ST.hours={}; ST.confirm={}; ST.detail=null;
         el("ac-asg").value=""; el("ac-detail").style.display="none";
         el("ac-grid").innerHTML='<div class="empty">Pick an assignment to load the grid.</div>';
         el("ac-varnote").textContent="";
@@ -1696,7 +1727,22 @@
             act(approveAction, nm, bodyId, stage, approveAction, {quality_score:sc, quality_note:nt});
           };
         }; });
-        body.querySelectorAll("[data-rej]").forEach(function(btn){ btn.onclick=function(){ act("act_reject", btn.getAttribute("data-rej"), bodyId, stage, approveAction); }; });
+        body.querySelectorAll("[data-rej]").forEach(function(btn){ btn.onclick=function(ev){
+          if(ev) ev.stopPropagation();
+          // whoever has to correct it needs to know what is wrong with it
+          var nm=btn.getAttribute("data-rej"), ib=btn.parentNode;
+          ib.innerHTML='<input class="rj-why" type="text" placeholder="What is wrong with it?" style="width:190px">'+
+            '<button class="btn solid rj-ok">Reject</button><button class="btn rj-no">Cancel</button>';
+          ib.onclick=function(e2){ e2.stopPropagation(); };
+          ib.querySelector(".rj-why").focus();
+          ib.querySelector(".rj-no").onclick=function(){ loadStage(bodyId, stage, approveAction); };
+          ib.querySelector(".rj-ok").onclick=function(){
+            var why=(ib.querySelector(".rj-why").value||"").trim();
+            if(!why){ toast("Say what is wrong with it"); return; }
+            this.disabled=true;
+            act("act_reject", nm, bodyId, stage, approveAction, {reason:why});
+          };
+        }; });
         body.querySelectorAll("[data-edit]").forEach(function(btn){ btn.onclick=function(){ var asg=btn.getAttribute("data-edit"); if(!asg){ toast("No assignment link on this record"); return; } openActualForEdit(asg, btn.getAttribute("data-doc"), stage); }; });
       });
     }).catch(function(e){ b.className=""; b.innerHTML='<div class="empty">Could not load.</div>'; });
@@ -1714,10 +1760,10 @@
     var args={action:which,name:name};
     if(extra){ for(var k in extra){ args[k]=extra[k]; } }
     call(args).then(function(d){
-      if(d.error){ toast("Error: "+d.error); return; }
+      if(d.error){ toast("Error: "+d.error); loadStage(bodyId, stage, approveAction); return; }
       toast(name+" → "+d.workflow_state);
       loadStage(bodyId, stage, approveAction);
-    }).catch(function(e){ toast("Action failed"); });
+    }).catch(function(e){ toast(e&&e.message?e.message:"Action failed"); loadStage(bodyId, stage, approveAction); });
   }
 
   // WAIT FOR THE MAP BEFORE THE FIRST RENDER.
@@ -2157,7 +2203,7 @@
     call({action:"mw_excuse", rows:JSON.stringify(rows), reason:reason, note:note}, "wm_missing_work").then(function(x){
       if(x.error){ say(x.error); if(btn) btn.disabled=false; return; }
       toast("Sent for approval: "+fmt(x.excused)+" day"+(x.excused===1?"":"s")); done();
-    });
+    }).catch(function(e){ say(e&&e.message?e.message:"Could not send"); if(btn) btn.disabled=false; });
   }
   // the side panel for one worker-day
   function mwOpen(key, code){
@@ -2192,10 +2238,10 @@
           ' <button type="button" class="btn good" id="mw-send" data-asg="'+esc(c.assignment)+'">Send for approval</button></div><div class="mw-msg" id="mw-pn-msg" hidden></div></section>';
       } else {
         var opts=(d.assignments||[]).filter(function(a){ return String(a.from_date)<=day && String(a.to_date)>=day; });
-        var oldest=new Date(Date.now()-7*86400000).toISOString().slice(0,10), needLate=day<oldest, late=(d.late_farms||[]).indexOf(MW.farm)>=0 && d.open_check;
+        var back=Number(d.backdate_days||7), oldest=new Date(Date.now()-back*86400000).toISOString().slice(0,10), needLate=day<oldest, late=(d.late_farms||[]).indexOf(MW.farm)>=0 && d.open_check;
         h+='<section><h4>Not on any crew that day</h4>'+(opts.length
           ?'<p style="font-size:13px;margin:0 0 8px">Put them on a crew for '+esc(mwDay(day))+', then enter the work.</p><div class="row"><select id="mw-asg" style="max-width:100%">'+opts.map(function(a){ return '<option value="'+esc(a.name)+'" data-uom="'+esc(a.uom||"")+'">'+esc(taskName(a.task_name))+' &middot; '+esc(a.block||"")+' ('+esc(a.name)+')</option>'; }).join("")+'</select></div>'+
-            (needLate?(late?'<div class="row" style="margin-top:8px"><input id="mw-why" placeholder="Why weren&rsquo;t they on a crew?" style="flex:1"></div>':'<div class="mw-msg info">This day is more than 7 days ago, so only this '+esc(TX("top_singular","Farm").toLowerCase())+'&rsquo;s manager (while the payroll check is open) or the GM can add them.</div>'):'')+
+            (needLate?(late?'<div class="row" style="margin-top:8px"><input id="mw-why" placeholder="Why weren&rsquo;t they on a crew?" style="flex:1"></div>':'<div class="mw-msg info">This day is more than '+fmt(back)+' days ago, so only this '+esc(TX("top_singular","Farm").toLowerCase())+'&rsquo;s manager (while the payroll check is open) or the GM can add them.</div>'):'')+
             ((!needLate||late)?'<div class="row" style="margin-top:8px"><button type="button" class="btn solid" id="mw-add">Add to this crew</button></div>':'')
           :'<div class="mw-msg info">No crew on '+esc(MW.farm)+' can take '+esc(mwDay(day))+'. Raise an assignment in the Assigner to record their work, or say why there was none.</div>')+
           '<div class="mw-msg" id="mw-pn-msg" hidden></div></section>';
@@ -2216,17 +2262,25 @@
       var b=this; b.disabled=true;
       call({action:"mw_ask_hr", employee:emp, day:day}, "wm_missing_work").then(function(x){
         if(x.error){ msg(x.error); b.disabled=false; return; }
-        toast("HR asked to correct "+mwDay(day)); loadMissing(); });
+        toast("HR asked to correct "+mwDay(day)); loadMissing();
+      }).catch(function(e){ msg(e&&e.message?e.message:"Could not send"); b.disabled=false; });
     };
-    function sendQty(asg){
+    function sendQty(asg, why){
       var q=parseFloat(el("mw-qty").value);
       if(!(q>0)){ msg("Type how much they did"); el("mw-qty").focus(); return; }
       el("mw-send").disabled=true;
-      call({action:"act_submit", assignment:asg, rows:emp+"~"+day+"~"+q, missing_fix:1, submit_now:1}).then(function(x){
+      call({action:"act_submit", assignment:asg, rows:emp+"~"+day+"~"+q, missing_fix:1, submit_now:1, qty_reason:why||undefined}).then(function(x){
         if(x.error){ msg(x.error); el("mw-send").disabled=false; return; }
+        if(x.needs_qty_reason){
+          msg("Unusually high: "+(x.qty_flagged||[]).join("; ")+". Correct it above, or say why it is right:");
+          var m=el("mw-pn-msg"), r=document.createElement("div"); r.className="row"; r.style.marginTop="8px";
+          r.innerHTML='<input id="mw-qr" style="flex:1" placeholder="Why so much?"><button type="button" class="btn" id="mw-qr-go">Send with this reason</button>';
+          m.appendChild(r); el("mw-send").disabled=false;
+          el("mw-qr-go").onclick=function(){ var v=(el("mw-qr").value||"").trim(); if(!v){ el("mw-qr").focus(); return; } this.disabled=true; sendQty(asg, v); };
+          return; }
         if(x.needs_presence||x.needs_att_override){ msg("This day needs its attendance confirmed first. Open it in Enter Actuals."); el("mw-send").disabled=false; return; }
         toast("Sent for approval: "+w.name+", "+mwDay(day)); loadMissing();
-      });
+      }).catch(function(e){ msg(e&&e.message?e.message:"Could not send"); if(el("mw-send")) el("mw-send").disabled=false; });
     }
     if(el("mw-send")) el("mw-send").onclick=function(){ sendQty(this.getAttribute("data-asg")); };
     if(el("mw-qty")) el("mw-qty").onkeydown=function(ev){ if(ev.key==="Enter") el("mw-send").click(); };
@@ -2245,7 +2299,7 @@
         el("mw-send").onclick=function(){ sendQty(asg); };
         el("mw-qty").onkeydown=function(ev){ if(ev.key==="Enter") el("mw-send").click(); };
         el("mw-qty").focus();
-      });
+      }).catch(function(e){ msg(e&&e.message?e.message:"Could not add"); b.disabled=false; });
     };
     pn.querySelectorAll("[data-mw-reason]").forEach(function(b){ b.onclick=function(){
       pn.querySelectorAll("[data-mw-reason]").forEach(function(x){ x.classList.toggle("on", x===b); });
@@ -2311,14 +2365,16 @@
         var act={"Pending Farm Manager":"act_fm_approve","Pending HR Head":"act_hr_approve","Pending GM":"act_gm_approve"}[x.stage];
         var args={action:act, name:x.name};
         if(act==="act_fm_approve"){ if(!quality){ toast("Pick the quality first: Good, Fair or Rework"); if(btn) btn.disabled=false; return; } args.quality_score=quality; if(quality==="3") args.quality_note="Rework (Missing work)"; }
-        call(args).then(function(r){ if(r.error){ toast(x.employee_name+": "+r.error); if(btn) btn.disabled=false; loadWaiting(); return; } done++; next(); });
+        call(args).then(function(r){ if(r.error){ toast(x.employee_name+": "+r.error); if(btn) btn.disabled=false; loadWaiting(); return; } done++; next(); })
+          .catch(function(e){ toast(x.employee_name+": "+(e&&e.message?e.message:"could not approve")); loadWaiting(); });
       }
       if(btn) btn.disabled=true; next();
     }
     function approveReasons(names, btn){
       if(btn) btn.disabled=true;
       call({action:"mw_approve", names:JSON.stringify(names)}, "wm_missing_work").then(function(r){
-        if(r.error){ toast(r.error); if(btn) btn.disabled=false; return; } toast("Approved "+fmt(r.done)); loadWaiting(); });
+        if(r.error){ toast(r.error); if(btn) btn.disabled=false; return; } toast("Approved "+fmt(r.done)); loadWaiting(); })
+        .catch(function(e){ toast(e&&e.message?e.message:"Could not approve"); if(btn) btn.disabled=false; });
     }
     box.querySelectorAll("[data-mw-q]").forEach(function(b){ b.onclick=function(){
       b.closest(".mw-ghead").querySelectorAll("[data-mw-q]").forEach(function(x){ x.classList.toggle("on", x===b); }); }; });
@@ -2339,7 +2395,8 @@
       if(!why){ toast("Say why it is being sent back"); return; }
       b.disabled=true;
       var p=kindOf(b)==="work"?call({action:"act_reject", name:n, reason:why}):call({action:"mw_send_back", names:JSON.stringify([n]), reason:why}, "wm_missing_work");
-      p.then(function(r){ if(r.error){ toast(r.error); b.disabled=false; return; } toast("Sent back"); loadWaiting(); });
+      p.then(function(r){ if(r.error){ toast(r.error); b.disabled=false; return; } toast("Sent back"); loadWaiting(); })
+        .catch(function(e){ toast(e&&e.message?e.message:"Could not send back"); b.disabled=false; });
     }; });
   }
   function deepLink(){
@@ -2351,6 +2408,10 @@
       openEntry(q.get("assignment"), q.get("date")||"", q.get("emp")||"");
     }
   }
+
+  window.addEventListener("beforeunload", function(ev){
+    if(ST._dirty){ ev.preventDefault(); ev.returnValue=""; }
+  });
 
   function boot(){
     var names = taskNamesReady();

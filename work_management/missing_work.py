@@ -611,19 +611,40 @@ def permitted_farm_names(user):
 
 def parse_rows(raw):
 	if isinstance(raw, str):
-		raw = frappe.parse_json(raw or "[]")
-	return [r for r in raw or [] if r.get("employee") and r.get("day")]
+		try:
+			raw = frappe.parse_json(raw or "[]")
+		except ValueError:
+			raw = []
+	if not isinstance(raw, list):
+		return []
+	return [r for r in raw if isinstance(r, dict) and r.get("employee") and r.get("day")]
+
+
+# the actions that change something: POST only
+WRITES = ("mw_excuse", "mw_unexcuse", "mw_approve", "mw_send_back", "mw_ask_hr")
 
 
 @frappe.whitelist()
 def wm_missing_work(**kwargs):
-	from work_management.api.config import get_config
+	from work_management.api.config import get_config, require_desk_user
 
+	require_desk_user()
 	cfg = get_config()
 	roles = frappe.get_roles()
 	action = kwargs.get("action") or frappe.form_dict.get("action")
 	farms = user_farms(cfg, roles, permitted_farm_names(frappe.session.user))
 	out = {}
+
+	if action in WRITES and frappe.request and frappe.request.method != "POST":
+		# a GET skips the CSRF check, so an opened link could approve (2026-12-23)
+		return {"error": "This changes data, so it has to be sent from the screen (as a POST), not opened as a link."}
+
+	for k in ("from_date", "to_date"):
+		if kwargs.get(k):
+			try:
+				kwargs[k] = str(frappe.utils.getdate(kwargs[k]))
+			except Exception:
+				return {"error": "That is not a date: " + str(kwargs[k])[:20]}
 
 	if action == "mw_list":
 		farm = (kwargs.get("farm") or "").strip()
@@ -929,6 +950,8 @@ def wm_missing_work(**kwargs):
 		out["late_farms"] = [chosen] if may_add_late(cfg, roles, chosen) else []
 		out["reasons"] = REASONS
 		out["can_ask_hr"] = 1 if may_record(cfg, roles, chosen) else 0
+		out["backdate_days"] = frappe.utils.cint(
+			frappe.db.get_single_value("Work Management Settings", "max_backdate_days")) or 7
 
 	else:
 		out["error"] = "unknown action: " + str(action)

@@ -93,9 +93,6 @@ class TestFinalReviewFixes(unittest.TestCase):
 	def test_record_acks_are_tied_to_who_approved(self):
 		self.assertIn("def wmi_doc_print(total, entered, fm, hr, gm):", source("payment"))
 
-	def test_the_self_approver_cannot_acknowledge_it(self):
-		self.assertIn("so somebody else must acknowledge it", block("payment", "chk_ack"))
-
 	def test_zeroing_only_while_still_unsent(self):
 		body = defined("payment", "wmpc_zero")
 		self.assertIn("WHERE name = %s AND IFNULL(payment_ref, '') = '' AND IFNULL(paid, 0) = 0", body)

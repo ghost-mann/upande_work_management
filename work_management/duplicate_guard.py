@@ -52,6 +52,7 @@ def recompute(doc):
 	screen's wage rounding survives a later desk save."""
 	rate = float(doc.get("rate") or 0)
 	total_qty = total_pay = 0.0
+	zeroed = _zeroed_rows(doc)
 	for row in doc.get("employees") or []:
 		qty = float(row.actual_quantity or 0)
 		if qty < 0:
@@ -60,6 +61,8 @@ def recompute(doc):
 		# holiday double pay (holiday_pay.py) sits on top of quantity x rate
 		extra = float(row.get("holiday_extra") or 0)
 		have = float(row.amount or 0) - extra
+		if row.get("name") in zeroed and float(row.amount or 0) == 0:
+			want = have  # set to 0 for an Absent day: a desk save must not pay it again
 		if abs(have - want) > max(0.01, 0.01 * want):
 			# a rate recalculation prices rows by the period in force on their date
 			# without changing the record's rate: that amount stands too
@@ -76,6 +79,16 @@ def recompute(doc):
 		total_pay += float(row.amount or 0)
 	doc.total_actual_qty = total_qty
 	doc.total_payment = round(total_pay, 2)
+
+
+def _zeroed_rows(doc):
+	"""This record's rows that the Absent rule or a payroll check set to 0."""
+	names = [r.name for r in doc.get("employees") or [] if r.get("name") and not float(r.get("amount") or 0)
+		and float(r.get("actual_quantity") or 0) > 0]
+	if not names or doc.is_new() or not frappe.db.exists("DocType", "Work Management Payroll Check Fix"):
+		return set()
+	return set(frappe.get_all("Work Management Payroll Check Fix",
+		filters={"kind": "zeroed", "zeroed_row": ["in", names]}, pluck="zeroed_row"))
 
 
 def period_rate(task, day):
