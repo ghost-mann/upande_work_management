@@ -1,0 +1,48 @@
+name: Tests
+
+# The whole unit suite plus syntax checks. No site and no database: it answers
+# "is this code broken?" in a few minutes on every push and pull request.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Python, JavaScript and JSON syntax
+        run: |
+          python -m compileall -q work_management
+          find work_management/public/js -name '*.js' -print0 | xargs -0 -n1 node --check
+          find work_management -name '*.json' -print0 | xargs -0 -n1 python -m json.tool > /dev/null
+
+      - name: Install Frappe v16
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libmariadb-dev pkg-config
+          git clone -q --depth 1 --branch version-16 https://github.com/frappe/frappe /tmp/frappe
+          pip install -q /tmp/frappe
+
+      # Tests that compare the app with its mirror skip here: the mirror is not on GitHub.
+      - name: Unit tests
+        run: python -W ignore -m unittest discover -s work_management/tests -t .

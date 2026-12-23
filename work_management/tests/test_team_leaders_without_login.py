@@ -10,14 +10,12 @@ import os
 import re
 import unittest
 
-from work_management.tests.mirror import SERVER_SCRIPTS as MIRROR
-
 HERE = os.path.dirname(os.path.dirname(__file__))
 
 
 def branch(action):
-	src = open(os.path.join(MIRROR, "wm_masterplan.py")).read()
-	return re.search(r'\nelif action == "%s":\n(.*?)\nelif action' % action, src, re.S).group(1)
+	src = open(os.path.join(HERE, "api", "masterplan.py")).read()
+	return re.search(r'\n\s*elif action == "%s":\n(.*?)\n\s*elif action' % action, src, re.S).group(1)
 
 
 class TestTeamLeadersWithoutLogin(unittest.TestCase):
