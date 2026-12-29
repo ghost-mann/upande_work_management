@@ -68,7 +68,7 @@ class TestPresence(unittest.TestCase):
 
 	def days(self, **kw):
 		base = dict(employees={"E1": {"holiday_list": "HL", "joined": "2026-01-01", "relieved": None}},
-			scans=set(), present=set(), absent=set(), holidays=set(), leaves={})
+			scans=set(), present=set(), absent=set(), leaves={})
 		base.update(kw)
 		return sorted(mw.present_days(**base))
 
@@ -85,8 +85,16 @@ class TestPresence(unittest.TestCase):
 		self.assertEqual(self.days(present={("E1", "2026-11-03")}, absent={("E1", "2026-11-03")}),
 			[("E1", "2026-11-03")])
 
-	def test_holiday_dropped(self):
-		self.assertEqual(self.days(scans={("E1", "2026-11-03")}, holidays={("HL", "2026-11-03")}), [])
+	def test_came_in_on_a_holiday_counts(self):
+		# 400721, Endebess, 25 and 26 Dec 2026: scanned in and out, nothing recorded, nobody told
+		K = ("E1", "2026-11-03")
+		self.assertEqual(mw.grid_codes("E1", ["2026-11-03"], L(presence=set(self.days(scans={K})), scans={K},
+			holiday_days={K})), "M")
+		self.assertNotIn("holidays", mw.present_days.__code__.co_varnames)
+
+	def test_holiday_without_presence_is_not_missing(self):
+		K = ("E1", "2026-11-03")
+		self.assertEqual(mw.grid_codes("E1", ["2026-11-03"], L(presence=set(self.days()), holiday_days={K})), "O")
 
 	def test_leave_dropped(self):
 		self.assertEqual(self.days(scans={("E1", "2026-11-03")},
@@ -96,6 +104,16 @@ class TestPresence(unittest.TestCase):
 		emps = {"E1": {"holiday_list": "", "joined": "2026-01-01", "relieved": "2026-11-02"}}
 		self.assertEqual(self.days(employees=emps, scans={("E1", "2026-11-02"), ("E1", "2026-11-03")}),
 			[("E1", "2026-11-02")])
+
+	def test_active_worker_with_an_old_relieving_date_counts(self):
+		# 400825, 400234, 400974, Endebess, Dec 2026: rehired, still carrying 9 July's date
+		emps = {"E1": {"holiday_list": "", "joined": "2026-01-01", "relieved": "2026-07-09", "active": True}}
+		self.assertEqual(self.days(employees=emps, scans={("E1", "2026-11-03")}), [("E1", "2026-11-03")])
+
+	def test_load_reads_the_status(self):
+		fn = SRC[SRC.index("def load("):SRC.index("def find(")]
+		self.assertIn("e.status", fn)
+		self.assertIn('"active": e.status == "Active"', fn)
 
 	def test_not_a_task_worker_dropped(self):
 		self.assertEqual(self.days(scans={("E9", "2026-11-03")}), [])

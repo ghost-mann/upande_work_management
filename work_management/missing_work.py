@@ -12,7 +12,10 @@ Missing Day Excuse).
 
 Rules (spec docs/superpowers/specs/2026-11-23-missing-work-design.md):
 - Absent attendance beats a scan unless a Present-class record exists that day.
-- Holidays on the employee's holiday list and approved leave are not missing.
+- Approved leave is not missing. A holiday or off day is missing only when the worker
+  came in on it (2026-12-28): nobody who stayed home is present, so nobody else is asked.
+- A relieving date counts only for a worker who is no longer Active: a rehired worker
+  often still carries the old one (2026-12-28).
 - A day belongs to the farm of the crew the worker was on, else their home farm.
 - Actuals anywhere that day (any crew, any farm, docstatus < 2) clear it.
 """
@@ -28,11 +31,11 @@ CREW_STATES = ("Pending Farm Manager", "Pending HR Head", "Pending GM", "Assigne
 
 # ---- pure rules (no database) -------------------------------------------------
 
-def present_days(employees, scans, present, absent, holidays, leaves):
+def present_days(employees, scans, present, absent, leaves):
 	"""(employee, day) pairs where a task worker counts as present.
 
-	employees: {emp: {"holiday_list", "joined", "relieved"}} -- task workers only
-	scans, present, absent: sets of (emp, day); holidays: set of (holiday_list, day)
+	employees: {emp: {"holiday_list", "joined", "relieved", "active"}} -- task workers only
+	scans, present, absent: sets of (emp, day)
 	leaves: {emp: [(from, to), ...]} approved leave."""
 	out = set()
 	for emp, day in set(scans) | set(present):
@@ -41,11 +44,9 @@ def present_days(employees, scans, present, absent, holidays, leaves):
 			continue
 		if (emp, day) in absent and (emp, day) not in present:
 			continue
-		if e.get("holiday_list") and (e["holiday_list"], day) in holidays:
-			continue
 		if e.get("joined") and day < str(e["joined"]):
 			continue
-		if e.get("relieved") and day > str(e["relieved"]):
+		if e.get("relieved") and not e.get("active") and day > str(e["relieved"]):
 			continue
 		if any(str(f) <= day <= str(t) for f, t in leaves.get(emp, [])):
 			continue
@@ -205,11 +206,11 @@ def load(farms, from_date, to_date):
 	args = {"f": f, "t": t}
 	emps = frappe.db.sql("""
 		SELECT e.name, TRIM(IFNULL(e.custom_farm, '')) farm, IFNULL(e.holiday_list, '') holiday_list,
-			e.date_of_joining joined, e.relieving_date relieved
+			e.date_of_joining joined, e.relieving_date relieved, e.status
 		FROM `tabEmployee` e
 		WHERE (e.status = 'Active' OR e.relieving_date >= %(f)s) AND """ + task_worker_sql(), args, as_dict=True)
 	employees = {e.name: {"holiday_list": e.holiday_list, "joined": str(e.joined) if e.joined else None,
-		"relieved": str(e.relieved) if e.relieved else None} for e in emps}
+		"relieved": str(e.relieved) if e.relieved else None, "active": e.status == "Active"} for e in emps}
 	home = {e.name: e.farm for e in emps}
 	args["e"] = tuple(employees) or ("__none__",)
 
@@ -234,7 +235,7 @@ def load(farms, from_date, to_date):
 		AND from_date <= %(t)s AND to_date >= %(f)s""", args):
 		leaves.setdefault(emp, []).append((str(lf), str(lt)))
 
-	presence = present_days(employees, scans, present, absent, holidays, leaves)
+	presence = present_days(employees, scans, present, absent, leaves)
 
 	normal_actuals, fix_states = set(), {}
 	fix_sql = "IFNULL(ac.missing_work_fix, 0)" if frappe.get_meta("Work Management Actuals").has_field(

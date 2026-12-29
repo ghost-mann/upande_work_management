@@ -5429,6 +5429,15 @@ def wm_dashboard(**kwargs):
                     c["conf"] = r.conf
                 if not frappe.utils.cint(r.all_conf):
                     c["pending"] = 1
+            # "No work" reasons (Actuals > Missing work): a day with an approved reason is
+            # settled, so it is not counted with the days still to be cleared (2026-12-28).
+            if frappe.db.exists("DocType", "Work Missing Day Excuse"):
+                for r in frappe.db.sql("""SELECT employee, work_date d, reason, IFNULL(status, '') status
+                        FROM `tabWork Missing Day Excuse` WHERE employee IN %s AND work_date BETWEEN %s AND %s""",
+                        (am_ids, am_from, am_to), as_dict=True):
+                    c = am_cells.setdefault(r.employee + "|" + str(r.d), {})
+                    c["why"] = r.reason or "No work"
+                    c["why_state"] = r.status
             # Crews: a worker on a live crew is expected at work, so a day with no scan,
             # no attendance and no leave reads A (absent from their crew), not ? (2026-12-02).
             am_crew = {}
@@ -5472,11 +5481,18 @@ def wm_dashboard(**kwargs):
                     return ""
                 return "?"
             # -- end day code --
+            # IDLE DAY (2026-12-28)
+            def am_idle_key(c):
+                """Which total a day present with no work belongs to: settled by an approved
+                "no work" reason, or still to be cleared (no reason, waiting, sent back)."""
+                return "no_work_reason" if c.get("why") and c.get("why_state") == "Approved" else "present_no_work"
+            # -- end idle day --
             am_rows = []
             for e in am_emps:
                 cells = []
                 tot = {"present": 0, "absent": 0, "leave": 0, "off": 0, "unknown": 0, "worked": 0, "pay": 0.0,
-                       "pending": 0.0, "worked_no_presence": 0, "present_no_work": 0}
+                       "pending": 0.0, "worked_no_presence": 0, "present_no_work": 0,
+                       "no_work_reason": 0}
                 for dd in am_days:
                     c = am_cells.get(e.emp + "|" + dd) or {}
                     am_on = am_crew.get(e.emp + "|" + dd) or ""
@@ -5505,7 +5521,8 @@ def wm_dashboard(**kwargs):
                             c["flag"] = 1
                             tot["worked_no_presence"] = tot["worked_no_presence"] + 1
                     elif code in ("P", "HD"):
-                        tot["present_no_work"] = tot["present_no_work"] + 1
+                        c["idle"] = am_idle_key(c)
+                        tot[c["idle"]] = tot[c["idle"]] + 1
                     cells.append(c)
                 tot["pay"] = round(tot["pay"], 2)
                 tot["pending"] = round(tot["pending"], 2)

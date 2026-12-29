@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- People > Monthly attendance: "present, no work" counts only days still to clear. Days
+  with an approved "no work" reason have their own figure and filter.
+- Missing work lists a worker who came in on a holiday or off day with nothing recorded.
+  Like any missing day, it holds up the farm's payroll check until it is cleared.
+- Missing work no longer leaves out an Active worker who still carries an old relieving
+  date.
+
 ## 1.0.0 (2026-12-23)
 
 ### Payroll checks
